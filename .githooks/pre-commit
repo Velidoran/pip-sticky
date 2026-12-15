@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Blocks commits that look like they contain credentials (see ARCHITECTURE_PLAN.md §3.15).
+# A false positive can be bypassed once with `git commit --no-verify` after checking it.
+set -euo pipefail
+
+fail=0
+
+# Files that should never be committed, whatever they contain.
+while IFS= read -r path; do
+    case "$path" in
+        *.pem|*.key|.env|.env.*|*/.env|secrets.*|*/secrets.*|*.flashdump|*.flash.bin)
+            echo "pre-commit: refusing to commit secret-like file: $path" >&2
+            fail=1
+            ;;
+    esac
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+
+# Added lines only, text files only.
+patterns=(
+    'sk-[A-Za-z0-9_-]{20,}'                                   # OpenAI-style API keys
+    'AKIA[0-9A-Z]{16}'                                        # AWS access key IDs
+    '-----BEGIN [A-Z ]*PRIVATE KEY-----'                      # PEM private keys
+    '(api[_-]?key|secret|token|passw(or)?d)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"'[:space:]]{8,}["'"'"']'
+)
+
+added=$(git diff --cached -U0 --no-color --diff-filter=ACMR | grep -E '^\+[^+]' || true)
+for pattern in "${patterns[@]}"; do
+    if matches=$(printf '%s\n' "$added" | grep -inE -e "$pattern"); then
+        echo "pre-commit: possible secret matching /$pattern/:" >&2
+        printf '%s\n' "$matches" | cut -c1-120 >&2
+        fail=1
+    fi
+done
+
+if [ "$fail" -ne 0 ]; then
+    echo "pre-commit: commit blocked. Remove the secret, or use --no-verify if this is a false positive." >&2
+fi
+exit "$fail"

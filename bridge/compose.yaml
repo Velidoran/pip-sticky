@@ -1,0 +1,22 @@
+# Pip's transcription bridge, as a Compose project of its own:
+#   docker compose up -d --build
+# Needs a .env file beside this one that sets PIP_BRIDGE_BIND to this
+# machine's LAN address, so the bridge answers on the home network only.
+name: pip-bridge
+
+services:
+  pip-bridge:
+    build: .
+    image: pip-bridge:local
+    container_name: pip-bridge
+    restart: unless-stopped
+    # The data folder (tokens and the model cache) belongs to this user.
+    user: "${PIP_BRIDGE_UID:-1000}:${PIP_BRIDGE_GID:-1000}"
+    ports:
+      - "${PIP_BRIDGE_BIND:?set PIP_BRIDGE_BIND in .env to this machine's LAN address}:8178:8178"
+    environment:
+      PIP_BRIDGE_MODEL: ${PIP_BRIDGE_MODEL:-small.en}
+    volumes:
+      - ./data:/data
+    # small.en peaks under 1 GB; medium.en needs about 2.3 GB.
+    mem_limit: 3g

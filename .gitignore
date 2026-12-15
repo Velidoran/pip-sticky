@@ -1,0 +1,21 @@
+# ESP-IDF build output and generated config
+build/
+build-*/
+sdkconfig
+sdkconfig.old
+managed_components/
+__pycache__/
+
+# Host renders
+/host/out/
+
+# Flash dumps and device backups can hold Wi-Fi credentials or keys
+*.flashdump
+*.flash.bin
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+secrets.*

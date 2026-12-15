@@ -1,0 +1,3 @@
+# The image needs only the service; data/ holds the model and the tokens.
+*
+!pip_bridge.py
