@@ -1,59 +1,205 @@
-# Pip
+<p align="center">
+  <img src="media/banner.png" alt="Pip: a little creature who lives on your reTerminal Sticky, with a real toolkit around it" width="100%">
+</p>
 
-Pip is firmware for Seeed's [reTerminal Sticky](https://www.seeedstudio.com/sticky/playground/firmware/),
-the e-paper ESP32-S3 handheld. An original little creature lives on the home
-screen. Around it is a set of everyday tools: a focus timer, notes and lists
-with voice notes, an e-book reader, pictures, Sudoku, a life counter, indoor
-and outdoor weather, and Wi-Fi and nearby-device tools. A web page served by
-Pip itself (the *phone page*) lets you add books, pictures and notes from a
-phone or computer on your Wi-Fi.
+<p align="center">
+  <a href="https://www.seeedstudio.com/sticky/playground/pip/"><b>Flash it from your browser</b></a> ·
+  <a href="#meet-pip">Meet Pip</a> ·
+  <a href="#the-toolkit">The toolkit</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#privacy-and-security">Privacy</a> ·
+  <a href="#building-from-source">Build</a>
+</p>
+
+<p align="center">
+  <img alt="Firmware 0.9.0, experimental" src="https://img.shields.io/badge/firmware-0.9.0_experimental-3d3d3a?style=flat-square">
+  <img alt="For the reTerminal Sticky" src="https://img.shields.io/badge/for-reTerminal_Sticky-3d3d3a?style=flat-square">
+  <img alt="ESP32-S3" src="https://img.shields.io/badge/MCU-ESP32--S3-3d3d3a?style=flat-square">
+  <img alt="ESP-IDF v5.4.4" src="https://img.shields.io/badge/ESP--IDF-v5.4.4-3d3d3a?style=flat-square">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3d3d3a?style=flat-square"></a>
+  <a href="https://www.seeedstudio.com/sticky/playground/pip/"><img alt="Listed on the Sticky Playground" src="https://img.shields.io/badge/Sticky_Playground-listed-2f6b4f?style=flat-square"></a>
+</p>
+
+Pip is firmware for Seeed's [reTerminal Sticky](https://www.seeedstudio.com/sticky/),
+the pocket-sized e-paper ESP32-S3 board. An original little creature lives on
+the home screen: it has moods, notices what you do, keeps a journal of your
+days together and dresses up for the holidays. Around it is a real toolkit:
+a book reader, lists you can talk to, a focus timer, the weather, games, and a
+set of Wi-Fi and Bluetooth tools that only listen.
+
+No app, no account and no cloud. Your phone talks to a page Pip serves on your
+own Wi-Fi, and voice notes go to your own transcription server.
+
+## Why Pip
+
+- **A companion, not a mascot.** Pip's mood follows your day: tickle it, focus
+  with it, solve a Sudoku. Leave it for a week and it's glad you're back,
+  never sulking. No guilt, no dying pet.
+- **It dresses up.** Ten occasions, your birthday and Pip's own hatch day
+  among them: a garland, a little outfit, a countdown in the days before and a
+  short jingle on the day. It sleeps under a patchwork quilt, in four grays.
+- **Lists you can talk to.** Hold OK and say *"add milk and eggs to the
+  shopping list"*. Pip records offline, your own Whisper server writes it
+  down, and the items land on the list, ready to tick off.
+- **A pocket Wi-Fi lab that only listens.** Survey every channel, check a
+  connection step by step, or watch the air: busy channels, disconnect floods
+  and handshakes, saved as PCAP files that open in Wireshark. Pip never
+  transmits while it listens.
+- **Pip meets Pip.** Two Pips that see each other over Bluetooth say hello and
+  remember each other. Pip also recognizes Pwnagotchis from their beacons.
+- **Made for e-paper.** Fast partial refreshes while you work, a clean refresh
+  when you stop, and sleep screens of your own photos or the cover of the book
+  you're reading.
+
+## Meet Pip
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="media/pip-on-sticky.jpg" alt="Pip's home screen on a reTerminal Sticky held upright" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/companion.png" alt="Pip's home screen: Pip looking proud, saying it was fun, with Start focus and Quick note" width="200"></td>
+    <td align="center" width="25%"><img src="media/outfits.png" alt="Pip's outfits taking turns: a party hat, New Year's, Valentine's Day, St. Patrick's Day, Easter, the Fourth of July, Halloween, Thanksgiving, the winter holidays and its hatch day" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/sleep.png" alt="The sleep screen: Pip snoozing under a patchwork quilt, under a moon and stars" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>On a real Sticky</sub></td>
+    <td align="center"><sub>Home: moods and reactions</sub></td>
+    <td align="center"><sub>Ten outfits, your birthday included</sub></td>
+    <td align="center"><sub>Asleep, in four grays</sub></td>
+  </tr>
+</table>
+
+Pip has a few traits of its own and a mood that drifts with what you do
+together. It reacts when you tickle it, finish a focus session, solve a puzzle
+or spot new networks, welcomes you back after time away, and keeps a
+**Journal**: a
+timeline of focus sessions, voice notes, games, and the networks and Pips it
+has met.
+
+## The toolkit
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="media/screens/reader-page.png" alt="A book page in the Reader, in a serif font" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/reader-library.png" alt="The library: books with cover thumbnails and how far you've read" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/notes-list.png" alt="A shopping list with tick boxes" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/voice-note.png" alt="A voice note's text, with its items added to the Shopping list and an Undo button" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Reader:</b> EPUB and TXT, four sizes</sub></td>
+    <td align="center"><sub>Covers, chapters and bookmarks</sub></td>
+    <td align="center"><sub><b>Notes:</b> lists and notes</sub></td>
+    <td align="center"><sub>A voice note, added to a list</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="media/screens/focus.png" alt="The focus timer: 22 minutes left, with Pip concentrating" width="200"></td>
+    <td align="center"><img src="media/screens/environment.png" alt="Environment: indoor temperature and humidity, and the outdoor forecast" width="200"></td>
+    <td align="center"><img src="media/screens/sudoku.png" alt="A Sudoku board with a number pad, pencil marks and undo" width="200"></td>
+    <td align="center"><img src="media/screens/life-counter.png" alt="The life counter for two players, facing each other" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Focus:</b> Pip keeps you company</sub></td>
+    <td align="center"><sub><b>Environment:</b> indoors and out</sub></td>
+    <td align="center"><sub><b>Sudoku:</b> 300 graded puzzles</sub></td>
+    <td align="center"><sub><b>Life counter:</b> 2 to 4 players</sub></td>
+  </tr>
+</table>
+
+- **Reader:** DRM-free EPUB and plain-text books from the microSD card, with
+  chapters, bookmarks, four text sizes and covers. Your place is kept for
+  every book.
+- **Notes:** lists with tick boxes, and notes, edited on the phone page or
+  filled by voice. Hold OK on most screens to record a voice note.
+- **Images:** pictures you send from the phone page, shown full screen or as
+  the sleep screen, changing at each sleep, hourly or daily if you like.
+- **Environment:** the temperature and humidity from Pip's own sensor, the
+  past day as a chart, and a forecast for the place you choose.
+- **Focus:** a timer with breaks, which chimes at the end.
+- **Sudoku:** 300 puzzles at three levels, each checked for a single solution
+  and graded by the techniques it needs, with pencil marks and undo.
+- **Life counter:** for 2 to 4 players around a table, with several fingers at
+  once. Tap a side for 1, hold it a second for 10.
+
+### Wi-Fi and nearby
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="media/screens/wifi-listen.png" alt="The Listen view: a bar chart of activity on channels 1 to 11, with deauth, handshake and Pwnagotchi counts" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/wifi-connection.png" alt="The connection check: join, address, names, router, internet and sign-in steps, and the signal" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/wifi-nearby.png" alt="Nearby networks with channel, signal and security, and which are new to Pip" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/nearby.png" alt="The Nearby tool: Pip's identity, Visible on, and the Pips and Pwnagotchi it has met" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Listen:</b> the air, channel by channel</sub></td>
+    <td align="center"><sub><b>Connection:</b> step by step</sub></td>
+    <td align="center"><sub><b>Nearby networks</b></sub></td>
+    <td align="center"><sub><b>Nearby:</b> Pips met</sub></td>
+  </tr>
+</table>
+
+- **Nearby networks:** a survey of every channel, with signal and security,
+  marking the networks new to Pip.
+- **Connection:** joins your network and checks each step: the join, the
+  address, name lookups, the router, the internet and any sign-in page, then
+  watches the signal for a minute.
+- **Listen:** Pip's radio receives only. It charts how busy each channel is,
+  counts disconnects (and flags floods of them) and WPA handshakes, and can
+  record what it hears to a PCAP file on the card for Wireshark. While
+  listening it also recognizes Pwnagotchis from their beacons.
+- **Nearby:** if you turn *Visible* on, Pip advertises a random ID over
+  Bluetooth. *Look around* finds other Pips; two visible Pips say hello and
+  are marked as having met each other.
+
+Only 2.4 GHz: the ESP32-S3 has no 5 GHz radio.
+
+### The phone page and settings
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="media/screens/phone-page.png" alt="The phone page screen: a QR code, the address and the PIN" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/wifi-setup.png" alt="Wi-Fi setup: a QR code to join Pip's own hotspot, and a PIN" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/tools.png" alt="The Tools grid: Notes, Reader, Images, Environment, Focus, Journal, Sudoku, Life counter, Wi-Fi and Nearby" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/settings.png" alt="Settings as a list: Wi-Fi, Clock, Screen, Voice notes, Phone page and About" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Scan, enter the PIN, done</sub></td>
+    <td align="center"><sub>Setup through Pip's own hotspot</sub></td>
+    <td align="center"><sub>Ten tools</sub></td>
+    <td align="center"><sub>Settings as a simple list</sub></td>
+  </tr>
+</table>
+
+Pip serves a page on your own Wi-Fi while you ask it to. Scan the QR code on
+Pip's screen and enter the PIN, and from your phone or computer you can:
+- edit notes and lists, and turn voice notes into list items;
+- send books, and send pictures, which your browser crops and dithers to
+  Pip's four grays first;
+- play, download and delete voice notes;
+- set the weather place, the time zone and your birthday;
+- download Wi-Fi captures;
+- make or restore a backup;
+- install a firmware update.
+
+Every screen above is drawn by Pip's own firmware code, built for Linux by
+[`host/`](host/) and rendered to PNG, then framed by
+[`tools/readme_media.py`](tools/readme_media.py).
+
+## Install
 
 **Status: 0.9.0, experimental.** It's tested on one Sticky. Expect rough
-edges, and please report them in the issue tracker.
-
-**Displays:** Stickies ship with one of two display controllers, SSD1677 or
-SSD2677, and Pip detects which at start-up.
-- **SSD1677:** tested.
-- **SSD2677:** uses the driver from Sticky Bunny, built on Seeed's reference
-  code, but hasn't been tested with Pip yet. If yours is one (the serial log
-  says "panel: SSD2677"), please report how it goes.
-
-## What it does
-
-- **Companion:** Pip, with moods, reactions, a journal of what you've done
-  together, and outfits for holidays and your birthday.
-- **Tools:**
-  - **Notes:** lists with tick boxes, and notes, edited on the phone page.
-    Voice notes are recorded on Pip and optionally turned into text, and
-    "add milk to the shopping list" becomes a list item.
-  - **Reader:** DRM-free EPUB and plain-text books from the microSD card, with
-    chapters, bookmarks, four text sizes and covers.
-  - **Images:** pictures you send from the phone page, shown full screen or as
-    the sleep screen, changing at each sleep, hourly or daily if you like.
-  - **Environment:** the indoor temperature and humidity from Pip's own sensor,
-    the past day as a chart, and a forecast for a place you choose.
-  - **Focus:** a timer with breaks; Pip keeps you company and chimes at the
-    end.
-  - **Journal:** a timeline of focus sessions, voice notes, games, networks
-    and Pips met.
-  - **Sudoku:** 300 puzzles at three levels, with pencil marks and undo.
-  - **Life counter:** for 2 to 4 players. Tap a side for 1, hold it a second
-    for 10 (Pip beeps).
-  - **Wi-Fi:** a survey of nearby networks, a connection test, and a
-    listen-only monitor (below).
-  - **Nearby:** meet other Pips over Bluetooth, if both choose to be visible.
-- **The screen:** Pip starts upright, as Seeed's own firmware does. Settings →
-  Screen turns it to landscape, or either way round.
-
-## Installing
+edges, and please report them in the [issue tracker](https://github.com/Velidoran/pip-sticky/issues).
 
 ### From the Sticky Playground
 
-Once Pip is listed, open its card on the
-[Sticky Playground](https://www.seeedstudio.com/sticky/playground/firmware/),
-connect the Sticky by USB, and choose **Flash Now** (desktop Chrome or Edge).
+Open [Pip on the Sticky Playground](https://www.seeedstudio.com/sticky/playground/pip/),
+connect the Sticky with a USB data cable, and choose **Connect & flash**
+(desktop Chrome or Edge). *Standard flash* writes Pip without erasing the
+rest of the flash; *Erase flash + flash* starts from scratch.
 
-### From a release build
+### With esptool
+
+The files the Playground installs are in
+[Seeed's release of Pip 0.9.0](https://github.com/Seeed-Projects/reterminal-sticky-playground-registry/releases/tag/registry-pip-0.9.0),
+built from this source by Seeed's CI.
 
 Before replacing your current firmware, you can keep a copy of the whole flash:
 `tools/backup_stock_flash.sh` reads it (read-only) with `esptool`.
@@ -67,6 +213,15 @@ esptool.py --chip esp32s3 -b 460800 write_flash --flash_mode dio --flash_size 32
 
 Always include `ota_data_initial.bin`. Without it, a Sticky whose last update
 booted the second app slot keeps running the old firmware.
+
+### Displays
+
+Stickies ship with one of two display controllers, SSD1677 or SSD2677, and Pip
+detects which at start-up.
+- **SSD1677:** tested.
+- **SSD2677:** uses the driver from Sticky Bunny, built on Seeed's reference
+  code, but hasn't been tested with Pip yet. If yours is one (the serial log
+  says "panel: SSD2677"), please report how it goes.
 
 ### Going back
 
@@ -82,21 +237,16 @@ first if you want to keep them.
      your phone (or join the network shown), and the setup page opens.
      Otherwise go to `http://192.168.4.1`.
    - Enter your Wi-Fi and the PIN from Pip's screen.
-   - Pip only works with **2.4 GHz** networks; the ESP32-S3 has no 5 GHz
-     radio. It remembers up to four networks.
+   - Pip only works with **2.4 GHz** networks. It remembers up to four.
 2. **The phone page:** Settings → Phone page → *Open*. Scan its QR code, or go
    to `http://pip.local`, and enter the PIN from Pip's screen. On Android,
    `pip.local` often doesn't resolve, so use the QR code or the numeric
-   address. The page closes after 10 quiet minutes. It can:
-   - edit notes and lists;
-   - send and delete books and pictures;
-   - play, download and delete voice notes;
-   - set the weather place, the time zone and your birthday;
-   - download Wi-Fi captures;
-   - make or restore a backup;
-   - install a firmware update.
+   address. The page closes after 10 quiet minutes.
 3. **A microSD card** (FAT32) holds books, pictures, voice notes and
    captures. Books can also be copied to `pip/books` on the card directly.
+4. **Voice-note text (optional):** set up the small Whisper bridge in
+   [`bridge/`](bridge/README.md) on a computer at home, then add its address
+   and token under *Voice notes* on Pip's setup page.
 
 ## Controls
 
@@ -112,7 +262,9 @@ The buttons follow Seeed's own firmware:
 | Any button | Wake |
 
 Touch works everywhere: tap buttons and tiles, and swipe across the screen to
-change tabs. Pip also sleeps after 3 idle minutes.
+change tabs. Pip starts upright, as Seeed's firmware does; Settings → Screen
+turns it to landscape, or either way round. Pip also sleeps after 3 idle
+minutes.
 
 ## Services Pip talks to
 
@@ -150,11 +302,29 @@ Pip works without the internet. With Wi-Fi it uses:
   counts frames already in the air (busy channels, disconnects, handshakes)
   and can record them to a PCAP file on the card for Wireshark. It never
   transmits while listening. Recordings can contain other people's traffic:
-  only monitor networks you're entitled to, and check your local law. While
-  listening, Pip also recognises Pwnagotchi devices from their beacons.
+  only monitor networks you're entitled to, and check your local law.
 - **Nearby is opt-in.** Pip advertises over Bluetooth only while you've
   turned *Visible* on in the Nearby tool. It sends a random ID, which *New
   identity* replaces.
+
+## Under the hood
+
+- **ESP-IDF v5.4.4 and C++17**, with Pip's own drivers for the panel, touch,
+  buttons, sensor, clock, battery gauge, microphone and buzzer.
+- **The UI and logic build on Linux too.** 33,000+ unit checks run there,
+  clean under AddressSanitizer and UBSan, and the same code renders every
+  screen to PNG.
+- **Saves survive power cuts.** Every record is written to a new copy and
+  swapped in. It held through 120 random resets and a battery run flat
+  mid-save.
+- **Updates roll back.** A new build that fails to start hands back to the
+  previous one, whether it came from the phone page or the card.
+- **Long sleeps.** Deep sleep draws about 0.4 mA by the battery gauge, and
+  Pip wakes briefly every half hour to log the indoor climate.
+
+What's verified on the device and what isn't: the Pip-to-Pip hello was tested
+with a PC standing in for the second Pip, and Pwnagotchi recognition with
+pwngrid, the program a Pwnagotchi uses for its beacons.
 
 ## Building from source
 

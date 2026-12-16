@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds Pip's public source tree from this repository: the firmware, the host
-# build, the transcription bridge, the user and developer tools, the README and
-# the license. The development logs, CLAUDE.md, spikes, design mockups,
-# reference archives and the Wi-Fi lab scripts stay out
+# build, the transcription bridge, the user and developer tools, the README with
+# its pictures (media/) and the license. The development logs, CLAUDE.md,
+# spikes, design mockups, reference archives and the Wi-Fi lab scripts stay out
 # (docs/SEEED_LISTING.md, "Release plan").
 #
 # Usage: tools/export_public.sh DEST [VERSION] [REF]
@@ -35,6 +35,7 @@ fi
 include=(
     README.md
     LICENSE
+    media
     .githooks/pre-commit
     firmware
     host
@@ -44,6 +45,7 @@ include=(
     tools/export_public.sh
     tools/fontgen.py
     tools/lab_ble_pip.py
+    tools/readme_media.py
     tools/reset_torture.py
     tools/serial_log.py
     tools/sleep_cycle_check.py

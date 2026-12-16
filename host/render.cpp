@@ -418,7 +418,7 @@ int main(int argc, char **argv)
     save("settings_saved");
 
     pip::ui::AboutInfo about;
-    about.firmware = "0a1dae4";
+    about.firmware = "0.9.0";
     about.millivolts = 3951;
     about.card = true;
     shell.set_about(about);
@@ -1288,6 +1288,7 @@ int main(int argc, char **argv)
     shell.render(canvas);
     tap_id(pip::ui::kTargetTabBase + 1, kPicturesAt + 3);
     shell.render(canvas);
+    save("portrait_tools_all");  // every tile ready, as with a card in
     tap_id(pip::ui::kTargetToolBase + pip::ui::kToolImages, kPicturesAt + 4);
     shell.take_images_request();
     pip::ui::ImagesScreen &images = *shell.images();
