@@ -793,13 +793,19 @@ void test_pet_state_json()
     using pip::state::PetState;
     PetState pet;
     pet.seq = 41;
-    pet.name = "Pip";
+    pet.name = "Blip";
     pet.boots = 7;
     pet.tickles = 123;
     const std::string json = pip::state::to_json(pet);
     PetState back;
     CHECK(pip::state::from_json(json, back));
-    CHECK(back.seq == 41 && back.name == "Pip" && back.boots == 7 && back.tickles == 123);
+    CHECK(back.seq == 41 && back.name == "Blip" && back.boots == 7 && back.tickles == 123);
+    // The default name was "Pip" until 0.10.0: a pet saved under it keeps it.
+    CHECK(PetState().name == "Blip");
+    PetState named_pip = pet;
+    named_pip.name = "Pip";
+    PetState still_pip;
+    CHECK(pip::state::from_json(pip::state::to_json(named_pip), still_pip) && still_pip.name == "Pip");
     // The holiday tune's day (2026-11-20) is optional: written only once set.
     CHECK(json.find("tune_day") == std::string::npos && back.tune_day == 0);
     PetState tuned = pet;
@@ -814,13 +820,13 @@ void test_pet_state_json()
     untouched.boots = 99;
     CHECK(!pip::state::from_json("", untouched));
     CHECK(!pip::state::from_json(json.substr(0, json.size() - 1), untouched));  // truncated
-    CHECK(!pip::state::from_json("{\"v\":2,\"seq\":1,\"name\":\"Pip\",\"boots\":1,\"tickles\":0}", untouched));
-    CHECK(!pip::state::from_json("{\"v\":1,\"seq\":-1,\"name\":\"Pip\",\"boots\":1,\"tickles\":0}", untouched));
+    CHECK(!pip::state::from_json("{\"v\":2,\"seq\":1,\"name\":\"Blip\",\"boots\":1,\"tickles\":0}", untouched));
+    CHECK(!pip::state::from_json("{\"v\":1,\"seq\":-1,\"name\":\"Blip\",\"boots\":1,\"tickles\":0}", untouched));
     CHECK(!pip::state::from_json("{\"v\":1,\"seq\":1,\"name\":\"\",\"boots\":1,\"tickles\":0}", untouched));
-    CHECK(!pip::state::from_json("{\"v\":1,\"seq\":1,\"name\":\"Pip\",\"boots\":1.5,\"tickles\":0}", untouched));
+    CHECK(!pip::state::from_json("{\"v\":1,\"seq\":1,\"name\":\"Blip\",\"boots\":1.5,\"tickles\":0}", untouched));
     CHECK(!pip::state::from_json("[1,2,3]", untouched));
     CHECK(untouched.boots == 99);  // failed parses leave the target alone
-    CHECK(pip::state::from_json("{\"v\":1,\"seq\":1,\"name\":\"Pip\",\"boots\":1,\"tickles\":0,\"new\":true}",
+    CHECK(pip::state::from_json("{\"v\":1,\"seq\":1,\"name\":\"Blip\",\"boots\":1,\"tickles\":0,\"new\":true}",
                                 untouched));  // unknown fields are ignored
 
     // Newest valid copy wins; damaged and empty copies are skipped.
@@ -877,7 +883,7 @@ void test_pet_state_migration()
 {
     // A version 1 copy (what increment 4 saved) upgrades with defaults.
     pip::state::PetState pet;
-    CHECK(pip::state::from_json("{\"v\":1,\"seq\":4,\"name\":\"Pip\",\"boots\":3,\"tickles\":3}", pet));
+    CHECK(pip::state::from_json("{\"v\":1,\"seq\":4,\"name\":\"Blip\",\"boots\":3,\"tickles\":3}", pet));
     CHECK(pet.seq == 4 && pet.boots == 3 && pet.tickles == 3);
     CHECK(pet.seed == 0 && pet.hatched_at == 0 && pet.cheer == 70 && pet.energy == 70 && pet.focus_sessions == 0);
 
@@ -1853,7 +1859,7 @@ void test_shell_settings()
     CHECK(shell.take_net_request() == Request::None);
     net.revision = 2;
     net.activity = ui::NetActivity::Setup;
-    std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-ab3k");
+    std::snprintf(net.hotspot, sizeof(net.hotspot), "Blip-ab3k");
     std::snprintf(net.passphrase, sizeof(net.passphrase), "abcd-efgh-jkmn");
     std::snprintf(net.pin, sizeof(net.pin), "123456");
     std::snprintf(net.setup_line, sizeof(net.setup_line), "Waiting for your details on the page.");
@@ -3094,7 +3100,7 @@ void test_shell_voice()
 
     // Text from the transcription service: the start of each in the list, one
     // opened whole, Save as note, and back to the list.
-    std::vector<vc::Note> heard = {voice_note(1793974340, 6900, "Mic check. 1, 2, 3. Hi there, Pip."),
+    std::vector<vc::Note> heard = {voice_note(1793974340, 6900, "Mic check. 1, 2, 3. Hi there, Blip."),
                                    voice_note(1793970740, 4300, "Add milk, eggs, and bread to the shopping list.", true),
                                    voice_note(1793967140, 5000)};
     shell.set_voice_notes(heard, true);
@@ -3285,7 +3291,7 @@ void test_journal_timeline()
     CHECK(std::strcmp(rows[3].time, "11:00 am") == 0 && std::strstr(rows[3].text, "Focused") != nullptr);
     CHECK(rows[4].heading && std::strcmp(rows[4].text, "Yesterday") == 0);
     CHECK(rows[6].heading && std::strcmp(rows[6].text, "Tue, Nov 3") == 0);
-    CHECK(std::strcmp(rows[7].text, "Pip hatched. Hello!") == 0);
+    CHECK(std::strcmp(rows[7].text, "Blip hatched. Hello!") == 0);
     CHECK(rows[8].heading && std::strcmp(rows[8].text, "Time unknown") == 0);
     CHECK(rows[9].time[0] == '\0' && std::strstr(rows[9].text, "voice note") != nullptr);
     CHECK(ui::journal_pages(view) == 2);
@@ -4366,18 +4372,18 @@ void test_stage1_payload()
     // A scan response carries the name and a 128-bit service UUID, and the name
     // reads back from it.
     uint8_t rsp[31];
-    const size_t rsp_len = soc::build_scan_response("Pip", rsp);
+    const size_t rsp_len = soc::build_scan_response("Blip", rsp);
     CHECK(rsp_len <= 31);
-    CHECK(rsp[5] == 0x11 && rsp[6] == 0x07 && std::memcmp(rsp + 7, soc::kServiceUuid, 16) == 0);
+    CHECK(rsp[6] == 0x11 && rsp[7] == 0x07 && std::memcmp(rsp + 8, soc::kServiceUuid, 16) == 0);  // after "Blip"
     char name[24];
-    CHECK(soc::advert_name(rsp, rsp_len, name, sizeof(name)) == 3);
-    CHECK(std::strcmp(name, "Pip") == 0);
+    CHECK(soc::advert_name(rsp, rsp_len, name, sizeof(name)) == 4);
+    CHECK(std::strcmp(name, "Blip") == 0);
     // An advertisement with no name reports none.
     CHECK(soc::advert_name(adv, adv_len, name, sizeof(name)) == 0 && name[0] == '\0');
 
     char label[16];
     soc::short_label(p.pip_id, label, sizeof(label));
-    CHECK(std::strcmp(label, "Pip-0123") == 0);  // top 16 bits of the id
+    CHECK(std::strcmp(label, "Blip-0123") == 0);  // top 16 bits of the id
 }
 
 // The encounter journal: merging repeat sightings, "new friend" detection,
@@ -5425,7 +5431,7 @@ void test_shell_outfits()
         Canvas a(w, h, plain.bytes.data());
         Canvas b(w, h, dressed.bytes.data());
         ui::HomeModel home;
-        home.headline = "Hi, I'm Pip!";
+        home.headline = "Hi, I'm Blip!";
         home.speech = "Hello.";
         home.primary_action = "Start focus";
         home.secondary_action = "Quick note";
@@ -5454,7 +5460,7 @@ void test_shell_outfits()
             }
             CHECK(changed && !outside);
             if (outside) {
-                std::printf("  occasion %d draws outside Pip's stage (%s)\n", o, portrait ? "portrait" : "landscape");
+                std::printf("  occasion %d draws outside Blip's stage (%s)\n", o, portrait ? "portrait" : "landscape");
             }
         }
     }
@@ -6360,7 +6366,7 @@ void test_portrait_tools()
     // The setup screen, with its QR code.
     net.revision = 4;
     net.activity = ui::NetActivity::Setup;
-    std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-ab3k");
+    std::snprintf(net.hotspot, sizeof(net.hotspot), "Blip-ab3k");
     std::snprintf(net.passphrase, sizeof(net.passphrase), "abcd-efgh-jkmn");
     std::snprintf(net.pin, sizeof(net.pin), "123456");
     std::snprintf(net.setup_line, sizeof(net.setup_line), "Waiting for your details on the page.");
@@ -7133,7 +7139,7 @@ void test_backup()
     namespace bk = pip::backup;
     // Real records: Pip with a name and visits, a shopping list, a Sudoku under way.
     pip::state::PetState pet;
-    pet.name = "Pip";
+    pet.name = "Blip";
     pet.boots = 42;
     pet.seq = 9;
     pip::notes::Book book;
@@ -7224,10 +7230,10 @@ void test_backup()
         }
         return !loaded;
     };
-    refused("not json", "That isn't a Pip backup.");
-    refused("{\"pip_backup\":2,\"records\":{}}", "That backup comes from a newer Pip. Update Pip first.");
+    refused("not json", "That isn't a Blip backup.");
+    refused("{\"pip_backup\":2,\"records\":{}}", "That backup comes from a newer Blip. Update Blip first.");
     refused("{\"pip_backup\":1,\"records\":[]}", "That backup is damaged.");
-    refused("{\"pip_backup\":1,\"records\":{\"evil.json\":{}}}", "That backup holds something Pip doesn't know.");
+    refused("{\"pip_backup\":1,\"records\":{\"evil.json\":{}}}", "That backup holds something Blip doesn't know.");
     refused("{\"pip_backup\":1,\"records\":{\"notes.json\":{\"v\":99}}}",
             "That backup's copy of the notes and lists is damaged. Nothing was changed.");
     refused("{\"pip_backup\":1,\"records\":{\"pet.json\":{\"v\":2},\"pet.json\":{\"v\":2}}}", nullptr);
@@ -7237,7 +7243,7 @@ void test_backup()
     bad = json;
     bad.replace(bad.find("STD+5DST+4"), 10, "nonsense!!");
     refused(bad, "That backup's settings are damaged. Nothing was changed.");
-    refused(json.substr(0, json.size() / 2), "That isn't a Pip backup.");
+    refused(json.substr(0, json.size() / 2), "That isn't a Blip backup.");
     refused(changed_day("31"), "That backup's settings are damaged. Nothing was changed.");  // April 31
     refused(changed_day("30.5"), "That backup's settings are damaged. Nothing was changed.");
     refused(changed_day("\"30\""), "That backup's settings are damaged. Nothing was changed.");
@@ -7294,11 +7300,11 @@ void test_backup()
 void test_wifi_qr()
 {
     using pip::net::wifi_qr_payload;
-    CHECK(wifi_qr_payload("Pip-ab3k", "abcd-efgh-jkmn") == "WIFI:T:WPA;S:Pip-ab3k;P:abcd-efgh-jkmn;;");
+    CHECK(wifi_qr_payload("Blip-ab3k", "abcd-efgh-jkmn") == "WIFI:T:WPA;S:Blip-ab3k;P:abcd-efgh-jkmn;;");
     CHECK(wifi_qr_payload("a;b,c:d", "p\\q\"r") == R"(WIFI:T:WPA;S:a\;b\,c\:d;P:p\\q\"r;;)");
     Frame f;
     f.canvas.clear(Gray::White);
-    const int side = pip::ui::draw_qr(f.canvas, 10, 10, 230, wifi_qr_payload("Pip-ab3k", "abcd-efgh-jkmn").c_str());
+    const int side = pip::ui::draw_qr(f.canvas, 10, 10, 230, wifi_qr_payload("Blip-ab3k", "abcd-efgh-jkmn").c_str());
     CHECK(side > 0 && side <= 230 && side % 37 == 0);  // version 3: 29 modules plus the quiet zone
     CHECK(f.canvas.pixel(10, 10) == Gray::White);       // the quiet zone
     CHECK(f.canvas.pixel(10 + side / 37 * 4, 10 + side / 37 * 4) == Gray::Black);  // a finder pattern's corner
@@ -7561,8 +7567,9 @@ void test_voice_suggest()
     check("Pick up the dry cleaning.", "Shopping", false, {"dry cleaning"});
     check("We're out of olive oil.", "Shopping", false, {"olive oil"});
     // Fillers before the request, and more than one sentence for the same list.
-    check("Hey Pip, please add tomatoes to the shopping list. Also add basil to the shopping list.", "Shopping", false,
+    check("Hey Blip, please add tomatoes to the shopping list. Also add basil to the shopping list.", "Shopping", false,
           {"tomatoes", "basil"});
+    check("Hey Pip, add tomatoes to the shopping list.", "Shopping", false, {"tomatoes"});  // its old name still works
     check("Okay, add Dune to the books to read list. Thanks.", "Books to read", false, {"Dune"});
     // A list Pip doesn't have yet becomes a new one.
     check("Add tent pegs and a lantern to the camping list.", "Camping", true, {"tent pegs", "lantern"});
@@ -7576,7 +7583,7 @@ void test_voice_suggest()
     check("Add 1.5 litres of milk to the shopping list.", "Shopping", false, {"1.5 litres of milk"});
 
     // Plain notes.
-    none("Mic check. 1, 2, 3. Hi there, Pip.");
+    none("Mic check. 1, 2, 3. Hi there, Blip.");
     none("Call the dentist about moving Tuesday's appointment.");
     none("I need to call the dentist.");
     none("Add a reminder to call mom.");
@@ -7714,7 +7721,7 @@ void test_pet_name()
     CHECK(st::can_draw_name("Mochi") && st::can_draw_name("Zo\xC3\xAB") && st::can_draw_name("O\xE2\x80\x99Pip"));
     // A backup edited by hand: a name Pip can't draw becomes Pip, and the rest loads.
     for (const auto &[typed, name] : std::vector<std::pair<std::string, std::string>>{
-             {"Mochi", "Mochi"}, {"\xC5\x81ukasz", "Pip"}, {" Mo  chi ", "Mo chi"}, {"\xF0\x9F\x90\xB8", "Pip"}}) {
+             {"Mochi", "Mochi"}, {"\xC5\x81ukasz", "Blip"}, {" Mo  chi ", "Mo chi"}, {"\xF0\x9F\x90\xB8", "Blip"}}) {
         st::PetState edited;
         edited.name = typed;
         edited.boots = 41;
@@ -7738,7 +7745,7 @@ void test_pet_name()
     pip::pet::Engine engine(pet);
     engine.wake(0, 7);
     engine.take_changed();
-    CHECK(!engine.rename("Pip") && !engine.rename("  ") && !engine.rename("\xF0\x9F\x90\xB8") && !engine.take_changed());
+    CHECK(!engine.rename("Blip") && !engine.rename("  ") && !engine.rename("\xF0\x9F\x90\xB8") && !engine.take_changed());
     CHECK(engine.rename(" Bean ") && pet.name == "Bean" && engine.take_changed());
     CHECK(std::string(engine.line()) == "Nice to meet you! I'm Bean.");
 
@@ -7876,7 +7883,7 @@ void test_welcome()
         draw();
         tap(ui::kTargetWelcomeWifi);
         CHECK(shell.take_net_request() == NetRequest::StartSetup);
-        std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-wmwm");
+        std::snprintf(net.hotspot, sizeof(net.hotspot), "Blip-wmwm");
         std::snprintf(net.passphrase, sizeof(net.passphrase), "wmwm-wmwm-wmwm");
         std::snprintf(net.pin, sizeof(net.pin), "888888");
         CHECK(net_is(pip::net::Activity::Setup, pip::net::SetupState::Waiting) == Hint::Page);
@@ -8095,7 +8102,7 @@ void test_everyday_screens()
     shell.set_indoor(indoor);
     shell.render(f.canvas);
     CHECK(text(ui::kToolSudoku) == "Pick a puzzle" && text(ui::kToolLife) == "2 to 4 players");
-    CHECK(text(ui::kToolImages) == "Asleep: Pip" && text(ui::kToolEnvironment) == "68° inside");
+    CHECK(text(ui::kToolImages) == "Asleep: Blip" && text(ui::kToolEnvironment) == "68° inside");
     CHECK(text(ui::kToolJournal) == "1 entry");
     st::add_event(journal, {now - 14 * 3600, st::EventKind::FocusDone, 25, 0});  // 12:05 am in New York
     st::add_event(journal, {now - 15 * 3600, st::EventKind::FocusDone, 25, 0});  // and 11:05 pm the day before

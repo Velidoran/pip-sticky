@@ -1,12 +1,12 @@
-# Pip's transcription bridge
+# Blip's transcription bridge
 
-Pip records voice notes on its SD card. The bridge turns them into text with
+Blip records voice notes on its SD card. The bridge turns them into text with
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) on a computer
 you keep running at home. It needs no account and costs nothing, and the audio
 never leaves your network.
 
 It answers OpenAI's own transcription request (`POST /v1/audio/transcriptions`),
-so Pip sends notes the same way to the bridge or to OpenAI. Each Pip gets its
+so Blip sends notes the same way to the bridge or to OpenAI. Each Blip gets its
 own token, kept by the bridge only as a salted hash. Audio is transcribed in
 memory and never written to disk. The logs hold no audio, text, tokens or
 addresses.
@@ -41,25 +41,25 @@ docker compose config --quiet && docker compose up -d --build
   another ID, set `PIP_BRIDGE_UID` and `PIP_BRIDGE_GID` in `.env`, and make sure that
   user owns `data/`.
 
-## Pairing Pip
+## Pairing Blip
 
-1. Make a token for your Pip. The bridge shows it once:
+1. Make a token for your Blip. The bridge shows it once:
 
    ```bash
    docker compose exec pip-bridge python pip_bridge.py token add pip
    ```
 
-2. On Pip, open Settings and choose *Add Wi-Fi* to start the setup hotspot.
+2. On Blip, open Settings and choose *Add Wi-Fi* to start the setup hotspot.
 3. Join the hotspot with your phone and open the setup page.
 4. Under *Voice notes*, fill in:
    - the bridge's address, for example `http://192.168.1.10:8178`;
    - the token.
 
-   You can leave the Wi-Fi fields empty to keep the networks Pip already knows.
-5. Pip checks the token with the bridge before saving it.
+   You can leave the Wi-Fi fields empty to keep the networks Blip already knows.
+5. Blip checks the token with the bridge before saving it.
 
 `token list` shows the names that have tokens. `token remove pip` cuts a lost
-Pip off. `token add pip` again replaces its token.
+Blip off. `token add pip` again replaces its token.
 
 ## Keep it on your network
 

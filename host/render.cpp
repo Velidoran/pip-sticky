@@ -398,7 +398,7 @@ int main(int argc, char **argv)
 
     net.revision = 2;
     net.activity = pip::ui::NetActivity::Setup;
-    std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-ab3k");  // made up, as every value here
+    std::snprintf(net.hotspot, sizeof(net.hotspot), "Blip-ab3k");  // made up, as every value here
     std::snprintf(net.passphrase, sizeof(net.passphrase), "abcd-efgh-jkmn");
     std::snprintf(net.pin, sizeof(net.pin), "123456");
     std::snprintf(net.setup_line, sizeof(net.setup_line), "Waiting for your details on the page.");
@@ -418,7 +418,7 @@ int main(int argc, char **argv)
     save("settings_saved");
 
     pip::ui::AboutInfo about;
-    about.firmware = "0.10.0";
+    about.firmware = "0.11.0";
     about.millivolts = 3951;
     about.card = true;
     shell.set_about(about);
@@ -1183,7 +1183,7 @@ int main(int argc, char **argv)
     tap_id(pip::ui::kTargetWifiConnection, kNotesPortraitAt + 15);
     net.revision = 40;
     net.activity = pip::ui::NetActivity::Setup;
-    std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-ab3k");
+    std::snprintf(net.hotspot, sizeof(net.hotspot), "Blip-ab3k");
     std::snprintf(net.passphrase, sizeof(net.passphrase), "abcd-efgh-jkmn");
     std::snprintf(net.pin, sizeof(net.pin), "123456");
     std::snprintf(net.setup_line, sizeof(net.setup_line), "Waiting for your details on the page.");
@@ -1698,7 +1698,7 @@ int main(int argc, char **argv)
         young.set_welcome(Step::Wifi);
         shot("welcome_wifi");
         net.activity = pip::net::Activity::Setup;
-        std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-k4wd");
+        std::snprintf(net.hotspot, sizeof(net.hotspot), "Blip-k4wd");
         std::snprintf(net.passphrase, sizeof(net.passphrase), "h7mq-2vxe-pw9c");
         std::snprintf(net.pin, sizeof(net.pin), "402817");
         std::snprintf(net.setup_line, sizeof(net.setup_line), "Waiting for your details on the page.");

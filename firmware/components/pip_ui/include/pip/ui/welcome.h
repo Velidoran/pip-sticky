@@ -13,7 +13,7 @@
 namespace pip::ui {
 
 // Names to tap; any other is typed on the phone.
-inline constexpr const char *kWelcomeNames[] = {"Pip", "Bean", "Mochi", "Biscuit", "Pixel", "Noodle"};
+inline constexpr const char *kWelcomeNames[] = {"Blip", "Bean", "Mochi", "Biscuit", "Pixel", "Noodle"};
 inline constexpr int kWelcomeNameCount = 6;
 
 inline constexpr int kTargetWelcomeNext = 1400;  // each step's way on
@@ -26,7 +26,7 @@ inline constexpr int kTargetWelcomeName = 1406;  // + index in kWelcomeNames
 
 struct WelcomeView {
     state::WelcomeStep step = state::WelcomeStep::Name;
-    const char *pet_name = "Pip";
+    const char *pet_name = "Blip";
     Expression face = Expression::Happy;
     bool fresh = true;     // just hatched, rather than asked for the welcome again
     bool portrait = true;  // how Pip is held now

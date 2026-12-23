@@ -174,7 +174,7 @@ void diagnose(const volatile bool *abort)
     link_address(address, sizeof(address));
     link_details(gateway, dns, sizeof(gateway));
     if (address[0] == '\0') {
-        report(Step::Address, Outcome::Failed, "The router gave Pip no address (DHCP).");
+        report(Step::Address, Outcome::Failed, "The router gave Blip no address (DHCP).");
         skip_from(Step::Names);
         finish();
         return;

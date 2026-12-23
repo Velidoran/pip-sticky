@@ -1,4 +1,4 @@
-// The phone page (plan §3.13): on the home network, at http://pip.local or
+// The phone page (plan §3.13): on the home network, at http://blip.local or
 // Pip's address, an editor for notes and lists, the weather's place and the
 // time zone, voice notes, books for the Reader, backup and restore, and
 // firmware upload. A PIN from Pip's screen
@@ -60,7 +60,7 @@ struct Lock {
 };
 
 constexpr char kPage[] = R"PAGE(<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Pip</title><style>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Blip</title><style>
 body{font-family:system-ui,sans-serif;max-width:40em;margin:0 auto;padding:1em;line-height:1.4}
 h1{font-size:1.4em;margin:.2em 0}section{border:2px solid #000;border-radius:12px;padding:.6em .8em;margin:1em 0}
 input,textarea,button{font:inherit}input[type=text],textarea{width:100%;box-sizing:border-box;padding:.35em}
@@ -68,11 +68,11 @@ input,textarea,button{font:inherit}input[type=text],textarea{width:100%;box-sizi
 .done input[type=text]{text-decoration:line-through;color:#555}.title{font-weight:bold}
 button{padding:.35em .8em}input[type=checkbox]{width:1.4em;height:1.4em}#msg{min-height:1.4em}
 small{display:block;margin-top:.4em}select{font:inherit;padding:.3em}.grow{flex:1;min-width:0;overflow-wrap:anywhere}
-</style></head><body><h1>Pip</h1><p id="msg"></p>
-<form id="login" hidden><label>PIN on Pip's screen <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off"></label> <button>Open</button></form>
+</style></head><body><h1>Blip</h1><p id="msg"></p>
+<form id="login" hidden><label>PIN on Blip's screen <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off"></label> <button>Open</button></form>
 <div id="main" hidden><h2>Notes and lists</h2><div class="row"><button id="newlist">New list</button><button id="newnote">New note</button><button id="refresh">Refresh</button></div><div id="entries"></div>
 <h2>Settings and files</h2>
-<section><b>Pip's name:</b> <span id="name"></span>
+<section><b>Blip's name:</b> <span id="name"></span>
 <div class="row"><input id="newname" type="text" maxlength="16" placeholder="A new name" autocomplete="off"><button id="setname">Save</button></div></section>
 <section><b>Weather place:</b> <span id="place">not set</span>
 <div class="row"><input id="query" type="text" placeholder="Town or postal code" maxlength="60"><select id="units"><option value="c">&deg;C</option><option value="f">&deg;F</option></select><button id="setplace">Save</button></div>
@@ -81,28 +81,28 @@ small{display:block;margin-top:.4em}select{font:inherit;padding:.3em}.grow{flex:
 <div class="row"><button id="setzone">Use this phone's time zone</button></div><small id="phonezone"></small></section>
 <section><b>Your birthday:</b> <span id="bday">not set</span>
 <div class="row"><select id="bdmonth"><option value="0">Month</option></select><select id="bdday"><option value="0">Day</option></select><button id="setbday">Save</button><button id="clearbday">Clear</button></div>
-<small>Pip wears a party hat around it. The date stays on Pip and in its backups.</small></section>
-<section><b>Voice notes</b><div id="voice"></div><small>They stay on Pip's microSD card. When Pip is online it sends them to your transcription bridge, and their text shows here.</small></section>
+<small>Blip wears a party hat around it. The date stays on Blip and in its backups.</small></section>
+<section><b>Voice notes</b><div id="voice"></div><small>They stay on Blip's microSD card. When Blip is online it sends them to your transcription bridge, and their text shows here.</small></section>
 <section><b>Books</b><div id="books"></div>
-<div class="row"><input id="bookfile" type="file" accept=".epub,.txt,application/epub+zip,text/plain" multiple><button id="sendbook">Send to Pip</button></div>
-<small>EPUB or plain-text books without DRM, up to 100 MB each, for the Reader in Pip's Tools. They go into <code>pip/books</code> on Pip's microSD card.</small></section>
+<div class="row"><input id="bookfile" type="file" accept=".epub,.txt,application/epub+zip,text/plain" multiple><button id="sendbook">Send to Blip</button></div>
+<small>EPUB or plain-text books without DRM, up to 100 MB each, for the Reader in Blip's Tools. They go into <code>pip/books</code> on Blip's microSD card.</small></section>
 <section><b>Pictures</b><div id="pics"></div>
-<div class="row"><label>While Pip sleeps <select id="sleepshow"><option value="pip">snoozing Pip</option><option value="picture">the chosen picture</option><option value="both">the picture with a small Pip</option><option value="book">the cover of the book I'm reading</option></select></label></div>
+<div class="row"><label>While Blip sleeps <select id="sleepshow"><option value="pip">snoozing Blip</option><option value="picture">the chosen picture</option><option value="both">the picture with a small Blip</option><option value="book">the cover of the book I'm reading</option></select></label></div>
 <div class="row"><input id="picfile" type="file" accept="image/*"></div>
 <div id="conv" hidden><div class="row"><select id="picshape"><option value="p">Upright, 480 × 800</option><option value="l">Sideways, 800 × 480</option></select><label><input id="picfit" type="checkbox"> Whole picture</label></div>
 <canvas id="picview" style="display:block;width:100%;max-width:24em;touch-action:none;border:1px solid #000"></canvas>
 <div class="row">Zoom <input id="piczoom" type="range" min="100" max="400" value="100" class="grow"></div>
 <div class="row">Light <input id="piclight" type="range" min="-80" max="80" value="0" class="grow"> Contrast <input id="piccon" type="range" min="-50" max="100" value="0" class="grow"></div>
-<div class="row"><input id="picname" type="text" maxlength="48" placeholder="Name"><button id="sendpic">Send to Pip</button></div></div>
-<small>Choose a photo, drag it to place it, and send it. The preview is what Pip shows: four grays.</small></section>
+<div class="row"><input id="picname" type="text" maxlength="48" placeholder="Name"><button id="sendpic">Send to Blip</button></div></div>
+<small>Choose a photo, drag it to place it, and send it. The preview is what Blip shows: four grays.</small></section>
 <section><b>Wi-Fi captures</b><div id="caps"></div>
-<small>PCAP files Pip saved from the Listen view, in <code>pip/capture</code> on the microSD card. Download them to open in Wireshark. They hold nearby Wi-Fi traffic, so keep them to yourself.</small></section>
+<small>PCAP files Blip saved from the Listen view, in <code>pip/capture</code> on the microSD card. Download them to open in Wireshark. They hold nearby Wi-Fi traffic, so keep them to yourself.</small></section>
 <section><b>Backup</b><div class="row"><button id="backup">Download a backup</button></div>
 <div class="row"><input id="restorefile" type="file" accept=".json,application/json"><button id="restore">Restore</button></div>
-<small>A backup holds Pip's memories, the Journal, the notes and lists, Sudoku, the life counter, your reading places and bookmarks, and the settings, never the Wi-Fi password, keys or voice notes. Restoring replaces those, then Pip restarts.</small></section>
+<small>A backup holds Blip's memories, the Journal, the notes and lists, Sudoku, the life counter, your reading places and bookmarks, and the settings, never the Wi-Fi password, keys or voice notes. Restoring replaces those, then Blip restarts.</small></section>
 <section><b>Firmware:</b> <span id="fw"></span>
 <div class="row"><input id="fwfile" type="file" accept=".bin"><button id="install">Install</button></div>
-<small>A <code>pip_firmware.bin</code> from a build. If it doesn't start properly, Pip goes back to the firmware it runs now.</small></section>
+<small>A <code>pip_firmware.bin</code> from a build. If it doesn't start properly, Blip goes back to the firmware it runs now.</small></section>
 </div>
 <script>
 let token=sessionStorage.getItem('pip')||'',seq=-1;
@@ -112,9 +112,9 @@ function show(){$('login').hidden=!!token;$('main').hidden=!token}
 function signedOut(){token='';sessionStorage.removeItem('pip');show()}
 async function call(path,body,raw){
  const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-Pip-Token':token,'Content-Type':'application/json'},body:body===undefined?undefined:raw?body:JSON.stringify(body)});
- if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
- const j=await r.json().catch(()=>({error:'Pip sent something unreadable.'}));
- if(!r.ok)throw new Error(j.error||'Pip refused that.');return j}
+ if(r.status==401){signedOut();throw new Error('Enter the PIN from Blip\'s screen again.')}
+ const j=await r.json().catch(()=>({error:'Blip sent something unreadable.'}));
+ if(!r.ok)throw new Error(j.error||'Blip refused that.');return j}
 async function edit(e){try{msg('Saving…');render(await call('/api/edit',e));msg('Saved.')}catch(x){msg(x.message)}}
 function render(book){seq=book.seq;const box=$('entries');box.replaceChildren();
  for(const e of [...book.entries].reverse()){const s=el('section');
@@ -137,16 +137,16 @@ function render(book){seq=book.seq;const box=$('entries');box.replaceChildren();
    const row=el('div',{className:'row'},ab);
    if(e.items.some(i=>i.done)){const cl=el('button',{textContent:'Clear ticked'});cl.onclick=()=>edit({op:'clear_done',entry:e.id});row.append(cl)}
    s.append(add,row)}
-  const pinned=book.pinned==e.id,pin=el('button',{textContent:pinned?'Unpin':'Show while Pip sleeps'});
+  const pinned=book.pinned==e.id,pin=el('button',{textContent:pinned?'Unpin':'Show while Blip sleeps'});
   pin.onclick=async()=>{await edit({op:pinned?'unpin':'pin',entry:e.id});setTimeout(loadPics,1500)};
-  s.append(el('div',{className:'row'},pin,el('span',{textContent:pinned?'Pinned: on Pip\'s screen while it sleeps.':''})));
+  s.append(el('div',{className:'row'},pin,el('span',{textContent:pinned?'Pinned: on Blip\'s screen while it sleeps.':''})));
   box.append(s)}
  if(!book.entries.length)box.append(el('p',{textContent:'Nothing yet. Start with a new list or note.'}))}
 async function load(quiet){try{const b=await call('/api/notes');if(b.seq!=seq)render(b);if(!quiet)msg('')}catch(x){msg(x.message)}}
 )PAGE" PIP_PHONE_ZONE_JS R"PAGE(function showZone(p){$('zone').textContent=p.zone?p.zone+(p.twelve_hour?', 12-hour clock':', 24-hour clock'):'not set';
  try{$('phonezone').textContent='This phone: '+phoneZone().name}catch(x){$('phonezone').textContent='This browser didn\'t tell its time zone: '+x.message}}
 async function setZone(first){try{const z=phoneZone(),p=await call('/api/zone',z);showZone(p);
- msg((first?'Pip didn\'t know the time zone, so it now uses this phone\'s: ':'Saved. Pip now uses ')+p.zone+'.')}catch(x){msg(x.message)}}
+ msg((first?'Blip didn\'t know the time zone, so it now uses this phone\'s: ':'Saved. Blip now uses ')+p.zone+'.')}catch(x){msg(x.message)}}
 async function loadPlace(){try{const p=await call('/api/place');$('place').textContent=p.place||'not set';$('units').value=p.fahrenheit?'f':'c';
  showBday(p);showZone(p);if(!p.zone)setZone(true)}catch(x){msg(x.message)}}
 $('setzone').onclick=()=>setZone(false);
@@ -160,20 +160,20 @@ $('setbday').onclick=()=>{const m=+$('bdmonth').value,d=+$('bdday').value;
  if(!m||!d||d>new Date(2000,m,0).getDate()){msg('Choose a month and a day it has.');return}setBday(m,d)};
 $('clearbday').onclick=()=>setBday(0,0);
 async function voiceFile(name){const r=await fetch('/api/voice/file?name='+encodeURIComponent(name),{headers:{'X-Pip-Token':token}});
- if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
- if(!r.ok)throw new Error('Pip couldn\'t send that recording.');return r.blob()}
+ if(r.status==401){signedOut();throw new Error('Enter the PIN from Blip\'s screen again.')}
+ if(!r.ok)throw new Error('Blip couldn\'t send that recording.');return r.blob()}
 async function capFile(name){const r=await fetch('/api/captures/file?name='+encodeURIComponent(name),{headers:{'X-Pip-Token':token}});
- if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
- if(!r.ok)throw new Error('Pip couldn\'t send that capture.');return r.blob()}
+ if(r.status==401){signedOut();throw new Error('Enter the PIN from Blip\'s screen again.')}
+ if(!r.ok)throw new Error('Blip couldn\'t send that capture.');return r.blob()}
 async function loadCaps(){try{const list=await call('/api/captures'),box=$('caps');box.replaceChildren();
- if(!list.length){box.append(el('p',{textContent:'None yet. Start one from Pip’s Wi-Fi tool, in the Listen view.'}));return}
+ if(!list.length){box.append(el('p',{textContent:'None yet. Start one from Blip’s Wi-Fi tool, in the Listen view.'}));return}
  for(const c of list){const when=c.created_at?new Date(c.created_at*1000).toLocaleString():'Time unknown';
   const size=c.size>=1048576?(c.size/1048576).toFixed(1)+' MB':Math.round(c.size/1024)+' KB';
   const save=el('button',{textContent:'Download'});save.onclick=async()=>{try{const a=el('a',{href:URL.createObjectURL(await capFile(c.name)),download:c.name});document.body.append(a);a.click();a.remove()}catch(x){msg(x.message)}};
   const del=el('button',{textContent:'Delete'});del.onclick=async()=>{if(!confirm('Delete '+c.name+'?'))return;try{await call('/api/captures/delete',{name:c.name});loadCaps()}catch(x){msg(x.message)}};
   box.append(el('div',{className:'row'},el('span',{textContent:c.name+' · '+size+' · '+when}),save,del))}}catch(x){msg(x.message)}}
 async function loadVoice(){try{const list=await call('/api/voice'),box=$('voice');box.replaceChildren();
- if(!list.length){box.append(el('p',{textContent:'None yet. Hold OK on Pip, or tap Quick note, and talk.'}));return}
+ if(!list.length){box.append(el('p',{textContent:'None yet. Hold OK on Blip, or tap Quick note, and talk.'}));return}
  for(const n of list){const when=n.created_at?new Date(n.created_at*1000).toLocaleString():'Time unknown';
   const s=Math.round(n.duration_ms/1000),len=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
   const audio=el('audio',{controls:true,hidden:true});
@@ -197,43 +197,43 @@ async function loadVoice(){try{const list=await call('/api/voice'),box=$('voice'
 let books=[];
 const size=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
 async function loadBooks(){try{const r=await call('/api/books'),box=$('books');books=r.books;box.replaceChildren();
- if(!r.card){box.append(el('p',{textContent:'Pip has no microSD card in, or it isn\'t ready yet.'}));return}
+ if(!r.card){box.append(el('p',{textContent:'Blip has no microSD card in, or it isn\'t ready yet.'}));return}
  if(!books.length){box.append(el('p',{textContent:'None on the card yet.'}));return}
  for(const b of books){const del=el('button',{textContent:'Delete'});
-  del.onclick=async()=>{if(!confirm('Delete “'+b.title+'” from Pip\'s card?'))return;
+  del.onclick=async()=>{if(!confirm('Delete “'+b.title+'” from Blip\'s card?'))return;
    try{await call('/api/books/delete',{name:b.file});msg('Deleted.');loadBooks()}catch(x){msg(x.message)}};
-  const about=[b.author,size(b.size),b.percent>=0?b.percent+'% read':'',b.open?'open on Pip':''].filter(Boolean).join(' · ');
+  const about=[b.author,size(b.size),b.percent>=0?b.percent+'% read':'',b.open?'open on Blip':''].filter(Boolean).join(' · ');
   box.append(el('div',{className:'row'},el('div',{className:'grow'},el('span',{textContent:b.title}),el('small',{textContent:about})),del))}}
  catch(x){}}
 function sendBook(f){return new Promise((ok,fail)=>{const x=new XMLHttpRequest();
  x.open('POST','/api/books/upload?name='+encodeURIComponent(f.name));x.setRequestHeader('X-Pip-Token',token);
  x.upload.onprogress=e=>{if(e.lengthComputable)msg('Sending '+f.name+'… '+Math.round(e.loaded*100/e.total)+'%')};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}
-  if(x.status==200)ok(j);else if(x.status==401){signedOut();fail(new Error('Enter the PIN from Pip\'s screen again.'))}
-  else fail(new Error(j.error||'Pip refused '+f.name+'.'))};
- x.onerror=()=>fail(new Error('Sending '+f.name+' stopped, so Pip didn\'t keep it.'));x.send(f)})}
+  if(x.status==200)ok(j);else if(x.status==401){signedOut();fail(new Error('Enter the PIN from Blip\'s screen again.'))}
+  else fail(new Error(j.error||'Blip refused '+f.name+'.'))};
+ x.onerror=()=>fail(new Error('Sending '+f.name+' stopped, so Blip didn\'t keep it.'));x.send(f)})}
 $('sendbook').onclick=async()=>{const files=[...$('bookfile').files];if(!files.length){msg('Choose a book first.');return}
  for(const f of files){if(!/\.(epub|txt)$/i.test(f.name)){msg(f.name+' isn\'t an EPUB or TXT book.');return}
   if(f.size>100*1048576){msg(f.name+' is bigger than 100 MB.');return}}
  let sent=0;
  for(const f of files){
-  if(books.some(b=>b.file.toLowerCase()==f.name.toLowerCase())&&!confirm('Pip already has '+f.name+'. Replace it?'))continue;
+  if(books.some(b=>b.file.toLowerCase()==f.name.toLowerCase())&&!confirm('Blip already has '+f.name+'. Replace it?'))continue;
   try{await sendBook(f);sent++}catch(x){msg(x.message);loadBooks();return}}
  $('bookfile').value='';loadBooks();
- msg(sent?(sent==1?'The book is on Pip.':sent+' books are on Pip.')+' Open the Reader in Pip\'s Tools.':'Nothing sent.')};
+ msg(sent?(sent==1?'The book is on Blip.':sent+' books are on Blip.')+' Open the Reader in Blip\'s Tools.':'Nothing sent.')};
 let pics=null,picImg=null,picCX=.5,picCY=.5,picLevels=null,picDrag=null,picQueued=false,picShapeSet=false;
 const picW=()=>$('picshape').value=='p'?480:800,picH=()=>$('picshape').value=='p'?800:480;
 async function loadPics(){try{pics=await call('/api/pictures');const box=$('pics');box.replaceChildren();
  $('sleepshow').value=pics.sleep;if(!picShapeSet)$('picshape').value=pics.portrait?'p':'l';
- if(!pics.card){box.append(el('p',{textContent:'Pip has no microSD card in, or it isn\'t ready yet.'}));return}
+ if(!pics.card){box.append(el('p',{textContent:'Blip has no microSD card in, or it isn\'t ready yet.'}));return}
  if(!pics.pictures.length){box.append(el('p',{textContent:'None on the card yet.'}));return}
  for(const p of pics.pictures){const chosen=(pics.sleep=='picture'||pics.sleep=='both')&&p.file==pics.picture,show=el('button',{textContent:'Show'}),thumb=el('canvas',{hidden:true});
   show.onclick=async()=>{try{const r=await fetch('/api/pictures/file?name='+encodeURIComponent(p.file),{headers:{'X-Pip-Token':token}});
-   if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
-   if(!r.ok)throw new Error('Pip couldn\'t send that picture.');drawP2b(new Uint8Array(await r.arrayBuffer()),thumb);thumb.hidden=false;show.remove()}catch(x){msg(x.message)}};
+   if(r.status==401){signedOut();throw new Error('Enter the PIN from Blip\'s screen again.')}
+   if(!r.ok)throw new Error('Blip couldn\'t send that picture.');drawP2b(new Uint8Array(await r.arrayBuffer()),thumb);thumb.hidden=false;show.remove()}catch(x){msg(x.message)}};
   const sleep=el('button',{textContent:chosen?'For sleep ✓':'For sleep'});sleep.disabled=chosen;
   sleep.onclick=()=>setSleep($('sleepshow').value=='both'?'both':'picture',p.file);
-  const del=el('button',{textContent:'Delete'});del.onclick=async()=>{if(!confirm('Delete '+p.file.slice(0,-4)+' from Pip\'s card?'))return;
+  const del=el('button',{textContent:'Delete'});del.onclick=async()=>{if(!confirm('Delete '+p.file.slice(0,-4)+' from Blip\'s card?'))return;
    try{await call('/api/pictures/delete',{name:p.file});msg('Deleted.');loadPics()}catch(x){msg(x.message)}};
   box.append(el('div',{className:'row'},el('span',{className:'grow',textContent:p.file.slice(0,-4)+(p.height>p.width?' (upright)':' (sideways)')}),show,sleep,del),thumb)}}
  catch(x){}}
@@ -242,7 +242,7 @@ function drawP2b(b,c){const W=b[8]|b[9]<<8,H=b[10]|b[11]<<8,k=4;c.width=W/k;c.he
  for(let y=0;y<H/k;y++)for(let x=0;x<W/k;x++){const i=y*k*W+x*k,v=((b[16+(i>>2)]>>(6-2*(i&3)))&3)*85,o=4*(y*W/k+x);d.data[o]=d.data[o+1]=d.data[o+2]=v;d.data[o+3]=255}
  g.putImageData(d,0,0)}
 async function setSleep(show,file){try{await call('/api/pictures/sleep',{show,picture:file||(pics&&pics.picture)||''});
- msg(show=='pip'?'Pip will show itself snoozing.':'Pip will show that while it sleeps.');setTimeout(loadPics,1500)}catch(x){msg(x.message);loadPics()}}
+ msg(show=='pip'?'Blip will show itself snoozing.':'Blip will show that while it sleeps.');setTimeout(loadPics,1500)}catch(x){msg(x.message);loadPics()}}
 $('sleepshow').onchange=()=>setSleep($('sleepshow').value,'');
 function picDraw(){picQueued=false;if(!picImg)return;const W=picW(),H=picH(),c=$('picview');c.width=W;c.height=H;const g=c.getContext('2d');
  g.fillStyle='#fff';g.fillRect(0,0,W,H);
@@ -273,40 +273,40 @@ $('sendpic').onclick=async()=>{if(!picLevels)return;const W=picW(),H=picH(),out=
  for(let i=0;i<W*H;i++)out[16+(i>>2)]|=picLevels[i]<<(6-2*(i&3));
  const name=($('picname').value.trim()||'picture')+'.p2b';msg('Sending…');
  try{const r=await fetch('/api/pictures/upload?name='+encodeURIComponent(name),{method:'POST',headers:{'X-Pip-Token':token,'Content-Type':'application/octet-stream'},body:out});
-  if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
-  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Pip refused that picture.');
-  msg('It\'s on Pip as '+j.saved.slice(0,-4)+'. See it in Pip\'s Tools, Images.');$('conv').hidden=true;$('picfile').value='';picImg=null;loadPics()}
+  if(r.status==401){signedOut();throw new Error('Enter the PIN from Blip\'s screen again.')}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Blip refused that picture.');
+  msg('It\'s on Blip as '+j.saved.slice(0,-4)+'. See it in Blip\'s Tools, Images.');$('conv').hidden=true;$('picfile').value='';picImg=null;loadPics()}
  catch(x){msg(x.message)}};
-const restarting='Pip is restarting. To use this page again, open it from Pip.';
+const restarting='Blip is restarting. To use this page again, open it from Blip.';
 async function loadInfo(){try{const i=await call('/api/info');$('fw').textContent=i.firmware+', built '+i.built;$('name').textContent=i.name}catch(x){}}
 $('backup').onclick=async()=>{msg('Making a backup\u2026');
  try{const r=await fetch('/api/backup',{headers:{'X-Pip-Token':token}});
-  if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
-  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'Pip couldn\'t make a backup.');
-  const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'pip-backup-'+new Date().toLocaleDateString('sv')+'.json'});
+  if(r.status==401){signedOut();throw new Error('Enter the PIN from Blip\'s screen again.')}
+  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'Blip couldn\'t make a backup.');
+  const a=el('a',{href:URL.createObjectURL(await r.blob()),download:'blip-backup-'+new Date().toLocaleDateString('sv')+'.json'});
   document.body.append(a);a.click();a.remove();msg('The backup is in your downloads.')}catch(x){msg(x.message)}};
 $('restore').onclick=async()=>{const f=$('restorefile').files[0];if(!f){msg('Choose a backup file first.');return}
- if(!confirm('Replace Pip\'s memories, Journal, notes and lists, Sudoku, life counter, reading places and settings with this backup? Pip restarts afterwards.'))return;
+ if(!confirm('Replace Blip\'s memories, Journal, notes and lists, Sudoku, life counter, reading places and settings with this backup? Blip restarts afterwards.'))return;
  try{msg('Restoring\u2026');await call('/api/restore',await f.text(),true);signedOut();msg('Restored. '+restarting)}catch(x){msg(x.message)}};
 $('install').onclick=()=>{const f=$('fwfile').files[0];if(!f){msg('Choose a .bin file first.');return}
- if(!confirm('Install '+f.name+' on Pip? Pip restarts into it, and goes back to this firmware if it doesn\'t start properly.'))return;
+ if(!confirm('Install '+f.name+' on Blip? Blip restarts into it, and goes back to this firmware if it doesn\'t start properly.'))return;
  const x=new XMLHttpRequest();x.open('POST','/api/firmware');x.setRequestHeader('X-Pip-Token',token);
  x.upload.onprogress=e=>{if(e.lengthComputable)msg('Sending\u2026 '+Math.round(e.loaded*100/e.total)+'%')};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}
   if(x.status==200){signedOut();msg('Installed '+j.version+'. '+restarting)}
-  else if(x.status==401){signedOut();msg('Enter the PIN from Pip\'s screen again.')}
-  else msg(j.error||'Pip refused that file.')};
- x.onerror=()=>msg('The upload stopped. Nothing changed on Pip.');x.send(f);msg('Sending\u2026')};
+  else if(x.status==401){signedOut();msg('Enter the PIN from Blip\'s screen again.')}
+  else msg(j.error||'Blip refused that file.')};
+ x.onerror=()=>msg('The upload stopped. Nothing changed on Blip.');x.send(f);msg('Sending\u2026')};
 $('setname').onclick=async()=>{const n=$('newname').value.trim();if(!n){msg('Type a name first.');return}
- try{const r=await call('/api/name',{name:n});$('name').textContent=r.name;$('newname').value='';msg('Saved. Pip answers to '+r.name+' now.')}catch(x){msg(x.message)}};
+ try{const r=await call('/api/name',{name:n});$('name').textContent=r.name;$('newname').value='';msg('Saved. Blip answers to '+r.name+' now.')}catch(x){msg(x.message)}};
 $('setplace').onclick=async()=>{msg('Looking that up\u2026');
  try{const p=await call('/api/place',{query:$('query').value.trim(),fahrenheit:$('units').value=='f'});
-  $('place').textContent=p.place;$('query').value='';msg('Saved. Pip shows the weather for '+p.place+'.')}catch(x){msg(x.message)}};
+  $('place').textContent=p.place;$('query').value='';msg('Saved. Blip shows the weather for '+p.place+'.')}catch(x){msg(x.message)}};
 $('login').onsubmit=async ev=>{ev.preventDefault();
  try{const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:$('pin').value})});
-  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Pip refused the PIN.');
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Blip refused the PIN.');
   token=j.token;sessionStorage.setItem('pip',token);$('pin').value='';show();load();loadPlace();loadInfo();loadVoice();loadBooks();loadPics();loadCaps()}
- catch(x){msg(x.message||'Pip didn\'t answer.')}};
+ catch(x){msg(x.message||'Blip didn\'t answer.')}};
 $('newlist').onclick=()=>{const n=prompt('Name of the new list?','Shopping');if(n!==null)edit({op:'add_list',title:n})};
 $('newnote').onclick=()=>{const n=prompt('Title of the new note?','');if(n!==null)edit({op:'add_note',title:n,text:''})};
 $('refresh').onclick=()=>{load();loadCaps()};
@@ -423,11 +423,11 @@ esp_err_t handle_login(httpd_req_t *req)
             break;
         }
         case PinGuard::Answer::Wrong:
-            refused = "Wrong PIN. Check Pip's screen.";
+            refused = "Wrong PIN. Check Blip's screen.";
             break;
         case PinGuard::Answer::UsedUp:
-            refused = s_pin.locked() ? "Too many wrong PINs. Pip closed this page."
-                                     : "Too many wrong PINs. Pip shows a new one now.";
+            refused = s_pin.locked() ? "Too many wrong PINs. Blip closed this page."
+                                     : "Too many wrong PINs. Blip shows a new one now.";
             break;
         }
     }
@@ -446,7 +446,7 @@ esp_err_t handle_notes(httpd_req_t *req)
     }
     const std::string notes = s_hooks.read != nullptr ? s_hooks.read() : std::string();
     if (notes.empty()) {
-        return send_error(req, "503 Service Unavailable", "Pip is busy. Try again.");
+        return send_error(req, "503 Service Unavailable", "Blip is busy. Try again.");
     }
     return send_json(req, "200 OK", notes);
 }
@@ -463,7 +463,7 @@ esp_err_t handle_edit(httpd_req_t *req)
     std::string notes;
     if (s_hooks.edit == nullptr || !s_hooks.edit(body, notes)) {
         return send_error(req, "400 Bad Request",
-                          "Pip couldn't make that change. It may be gone already, or a limit is reached.");
+                          "Blip couldn't make that change. It may be gone already, or a limit is reached.");
     }
     return send_json(req, "200 OK", notes);
 }
@@ -543,7 +543,7 @@ esp_err_t handle_zone_set(httpd_req_t *req)
                     page_set_zone(name->valuestring, rule->valuestring, cJSON_IsTrue(twelve_hour));
     cJSON_Delete(root);
     if (!ok) {
-        return send_error(req, "400 Bad Request", "Pip couldn't use that time zone.");
+        return send_error(req, "400 Bad Request", "Blip couldn't use that time zone.");
     }
     const Status status = pip::net::status();
     cJSON *reply = cJSON_CreateObject();
@@ -573,7 +573,7 @@ esp_err_t handle_birthday_set(httpd_req_t *req)
                     day->valuedouble == day->valueint && page_set_birthday(month->valueint, day->valueint);
     cJSON_Delete(root);
     if (!ok) {
-        return send_error(req, "400 Bad Request", "Pip couldn't use that date.");
+        return send_error(req, "400 Bad Request", "Blip couldn't use that date.");
     }
     const Status status = pip::net::status();
     cJSON *reply = cJSON_CreateObject();
@@ -636,9 +636,9 @@ esp_err_t handle_backup(httpd_req_t *req)
     }
     const std::string backup = s_hooks.backup != nullptr ? s_hooks.backup() : std::string();
     if (backup.empty()) {
-        return send_error(req, "503 Service Unavailable", "Pip couldn't make a backup. Try again.");
+        return send_error(req, "503 Service Unavailable", "Blip couldn't make a backup. Try again.");
     }
-    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"pip-backup.json\"");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"blip-backup.json\"");
     ESP_LOGI(kTag, "phone page: backup sent (%u bytes)", static_cast<unsigned>(backup.size()));
     return send_json(req, "200 OK", backup);
 }
@@ -654,7 +654,7 @@ esp_err_t handle_restore(httpd_req_t *req)
     }
     std::string problem;
     if (s_hooks.restore == nullptr || !s_hooks.restore(body, problem)) {
-        return send_error(req, "400 Bad Request", problem.empty() ? "Pip couldn't restore that." : problem.c_str());
+        return send_error(req, "400 Bad Request", problem.empty() ? "Blip couldn't restore that." : problem.c_str());
     }
     return send_json(req, "200 OK", "{\"restarting\":true}");
 }
@@ -722,7 +722,7 @@ esp_err_t handle_voice_delete(httpd_req_t *req)
     const bool deleted = cJSON_IsString(name) && s_hooks.voice_delete != nullptr && s_hooks.voice_delete(name->valuestring);
     cJSON_Delete(root);
     if (!deleted) {
-        return send_error(req, "400 Bad Request", "Pip couldn't delete that recording.");
+        return send_error(req, "400 Bad Request", "Blip couldn't delete that recording.");
     }
     return send_json(req, "200 OK", "{\"deleted\":true}");
 }
@@ -742,7 +742,7 @@ esp_err_t handle_voice_note(httpd_req_t *req)
     const bool saved = cJSON_IsString(name) && s_hooks.voice_note != nullptr && s_hooks.voice_note(name->valuestring);
     cJSON_Delete(root);
     if (!saved) {
-        return send_error(req, "400 Bad Request", "Pip couldn't save that into Notes. Are the notes full?");
+        return send_error(req, "400 Bad Request", "Blip couldn't save that into Notes. Are the notes full?");
     }
     return send_json(req, "200 OK", "{\"saved\":true}");
 }
@@ -774,7 +774,7 @@ esp_err_t handle_voice_add(httpd_req_t *req)
             names.emplace_back(item->valuestring);
         }
     }
-    std::string problem = "Pip couldn't add those.";
+    std::string problem = "Blip couldn't add those.";
     ok = ok && s_hooks.voice_add != nullptr && s_hooks.voice_add(name->valuestring, list->valuestring, names, problem);
     cJSON_Delete(root);
     if (!ok) {
@@ -801,7 +801,7 @@ esp_err_t handle_books(httpd_req_t *req)
     }
     const std::string list = s_hooks.books_list != nullptr ? s_hooks.books_list() : std::string();
     if (list.empty()) {
-        return send_error(req, "503 Service Unavailable", "Pip is busy with its card. Try again.");
+        return send_error(req, "503 Service Unavailable", "Blip is busy with its card. Try again.");
     }
     return send_json(req, "200 OK", list);
 }
@@ -843,11 +843,11 @@ esp_err_t handle_book_upload(httpd_req_t *req)
     } else if (req->content_len == 0) {
         problem = "That file is empty.";
     } else if (req->content_len > kMaxBook) {
-        problem = "That file is bigger than 100 MB, too big for Pip.";
+        problem = "That file is bigger than 100 MB, too big for Blip.";
     } else if (s_hooks.book_upload == nullptr ||
                !s_hooks.book_upload(name, req->content_len, receive_book, &body, saved, problem)) {
         if (problem.empty()) {
-            problem = "Pip couldn't keep that book.";
+            problem = "Blip couldn't keep that book.";
         }
     }
     if (!problem.empty()) {
@@ -881,7 +881,7 @@ esp_err_t handle_book_delete(httpd_req_t *req)
     }
     cJSON *root = cJSON_ParseWithLength(body.data(), body.size());
     const cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name");
-    std::string problem = "Pip couldn't delete that book.";
+    std::string problem = "Blip couldn't delete that book.";
     const bool deleted = cJSON_IsString(name) && s_hooks.book_delete != nullptr &&
                          s_hooks.book_delete(name->valuestring, problem);
     cJSON_Delete(root);
@@ -950,7 +950,7 @@ esp_err_t handle_firmware(httpd_req_t *req)
         ESP_LOGW(kTag, "phone page: firmware not installed after %u of %u bytes: %s", static_cast<unsigned>(received),
                  static_cast<unsigned>(total), esp_err_to_name(result));
         return send_error(req, "400 Bad Request",
-                          "Pip couldn't install that firmware, so nothing changed. The upload may have stopped, or the "
+                          "Blip couldn't install that firmware, so nothing changed. The upload may have stopped, or the "
                           "file is damaged.");
     }
     cJSON *reply = cJSON_CreateObject();
@@ -971,7 +971,7 @@ esp_err_t handle_pictures(httpd_req_t *req)
     }
     const std::string list = s_hooks.pictures_list != nullptr ? s_hooks.pictures_list() : std::string();
     if (list.empty()) {
-        return send_error(req, "503 Service Unavailable", "Pip is busy with its card. Try again.");
+        return send_error(req, "503 Service Unavailable", "Blip is busy with its card. Try again.");
     }
     return send_json(req, "200 OK", list);
 }
@@ -992,7 +992,7 @@ esp_err_t handle_picture_upload(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "That isn't a whole picture from this page. Try again.");
     }
     std::string saved;
-    std::string problem = "Pip couldn't keep that picture.";
+    std::string problem = "Blip couldn't keep that picture.";
     if (s_hooks.picture_upload == nullptr || !s_hooks.picture_upload(name, body, saved, problem)) {
         return send_error(req, "400 Bad Request", problem.c_str());
     }
@@ -1036,7 +1036,7 @@ esp_err_t handle_picture_delete(httpd_req_t *req)
     }
     cJSON *root = cJSON_ParseWithLength(body.data(), body.size());
     const cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name");
-    std::string problem = "Pip couldn't delete that picture.";
+    std::string problem = "Blip couldn't delete that picture.";
     const bool deleted = cJSON_IsString(name) && s_hooks.picture_delete != nullptr &&
                          s_hooks.picture_delete(name->valuestring, problem);
     cJSON_Delete(root);
@@ -1059,7 +1059,7 @@ esp_err_t handle_picture_sleep(httpd_req_t *req)
     cJSON *root = cJSON_ParseWithLength(body.data(), body.size());
     const cJSON *show = cJSON_GetObjectItemCaseSensitive(root, "show");
     const cJSON *picture = cJSON_GetObjectItemCaseSensitive(root, "picture");
-    std::string problem = "Pip couldn't use that.";
+    std::string problem = "Blip couldn't use that.";
     const bool ok = cJSON_IsString(show) && cJSON_IsString(picture) && s_hooks.picture_sleep != nullptr &&
                     s_hooks.picture_sleep(show->valuestring, picture->valuestring, problem);
     cJSON_Delete(root);
@@ -1117,7 +1117,7 @@ esp_err_t handle_capture_delete(httpd_req_t *req)
         cJSON_IsString(name) && s_hooks.capture_delete != nullptr && s_hooks.capture_delete(name->valuestring);
     cJSON_Delete(root);
     if (!deleted) {
-        return send_error(req, "400 Bad Request", "Pip couldn't delete that capture.");
+        return send_error(req, "400 Bad Request", "Blip couldn't delete that capture.");
     }
     return send_json(req, "200 OK", "{\"deleted\":true}");
 }
@@ -1125,12 +1125,12 @@ esp_err_t handle_capture_delete(httpd_req_t *req)
 void start_mdns()
 {
     if (mdns_init() != ESP_OK) {
-        ESP_LOGW(kTag, "mDNS didn't start; the phone page is only at Pip's address");
+        ESP_LOGW(kTag, "mDNS didn't start; the phone page is only at Blip's address");
         return;
     }
     s_mdns = true;
-    mdns_hostname_set("pip");
-    mdns_instance_name_set("Pip");
+    mdns_hostname_set("blip");
+    mdns_instance_name_set("Blip");
     mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
 }
 

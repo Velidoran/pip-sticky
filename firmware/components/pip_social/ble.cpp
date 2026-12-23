@@ -33,7 +33,7 @@ constexpr uint64_t kGuestRetryUs = 2000000;
 SemaphoreHandle_t s_synced = nullptr;
 uint8_t s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
 bool s_ready = false;
-char s_name[24] = "Pip";
+char s_name[24] = "Blip";
 
 uint8_t s_profile[kProfileBytes];  // the advertised bytes
 Profile s_identity;                // current identity + mood/flags

@@ -397,7 +397,7 @@ void show_updating(const char *version)
         both_since = held != kBoth ? 0 : both_since != 0 ? both_since : now;
         if (both_since != 0 && now - both_since >= kEraseHoldUs) {
             pip::ui::draw_message_screen(canvas, pip::ui::Expression::Happy, "Starting over...",
-                                         "I'll be a new Pip in a moment.");
+                                         "I'll be a new Blip in a moment.");
             show();
 #ifdef PIP_MEMORY_TEST
             ESP_LOGW(kTag, "MEMORY TEST BUILD: nothing erased");

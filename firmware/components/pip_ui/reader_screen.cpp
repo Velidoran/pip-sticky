@@ -449,7 +449,7 @@ void ReaderScreen::render_library(Canvas &canvas, HitList &targets, Expression f
         message("Books", "Looking at the card...", false, false);
         return;
     case Shelf::NoCard:
-        message("No card", "Books live on a microSD card in Pip, in a folder called pip/books.", true, false);
+        message("No card", "Books live on a microSD card in Blip, in a folder called pip/books.", true, false);
         return;
     case Shelf::Empty:
         message("No books yet",

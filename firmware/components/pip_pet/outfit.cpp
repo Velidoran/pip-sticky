@@ -130,7 +130,7 @@ const char *occasion_name(Occasion occasion)
     case Occasion::WinterHolidays:
         return "the winter holidays";
     case Occasion::HatchDay:
-        return "Pip's hatch day";
+        return "Blip's hatch day";
     case Occasion::Birthday:
         return "your birthday";
     }

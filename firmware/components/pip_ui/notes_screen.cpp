@@ -381,7 +381,7 @@ void NotesScreen::render_index(Canvas &canvas, const PortalView &portal, HitList
                                     : Rect{right_ - 120, 122, 120, 50};
         if (portal.open) {
             char line[96];
-            std::snprintf(line, sizeof(line), "On your phone, open http://pip.local or http://%s", portal.address);
+            std::snprintf(line, sizeof(line), "On your phone, open http://blip.local or http://%s", portal.address);
             const int lines = canvas.draw_wrapped(kLeft, 142, (portrait_ ? right_ : stop.x - 16) - kLeft, 2, line,
                                                   fonts::ui_sans_20, Gray::Black);
             std::snprintf(line, sizeof(line), "PIN %s", portal.pin);

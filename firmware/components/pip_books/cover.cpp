@@ -115,7 +115,7 @@ const char *cover_result_name(CoverResult result)
     case CoverResult::NoCover:
         return "no cover";
     case CoverResult::Unsupported:
-        return "a picture Pip can't decode";
+        return "a picture Blip can't decode";
     case CoverResult::Damaged:
         return "damaged";
     case CoverResult::TooBig:

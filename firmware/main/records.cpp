@@ -236,7 +236,7 @@ void share_name(pip::pet::Engine &engine, pip::ui::Shell &shell)
     std::string name;
     if (pip::net::take_name(name) && engine.rename(name)) {
         shell.renamed();  // saved with the pet's other changes
-        ESP_LOGI(kTag, "Pip has a new name, from a page");
+        ESP_LOGI(kTag, "Blip has a new name, from a page");
     }
     if (shared != s_pet.name) {
         shared = s_pet.name;

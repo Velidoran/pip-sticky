@@ -13,7 +13,7 @@ inline constexpr int kTargetSecondary = 3;
 inline constexpr int kTargetContinue = 4;  // open the book read last, where it was left
 
 struct HomeModel {
-    const char *pet_name = "Pip";
+    const char *pet_name = "Blip";
     Expression expression = Expression::Neutral;
     const char *headline = "";
     const char *speech = "";

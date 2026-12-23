@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""A lab stand-in for a second Pip, over the PC's own Bluetooth.
+"""A lab stand-in for a second Blip, over the PC's own Bluetooth.
 
 For the mutual exchange (Stage 1 part 2, docs/ARCHITECTURE_PLAN.md §4.2)
-while there is only one Sticky. It speaks Pip's BLE profile through BlueZ
+while there is only one Sticky. It speaks Blip's BLE profile through BlueZ
 (bluetoothd) over D-Bus:
 
-  lab_ble_pip.py peripheral   advertise as a Pip that is Visible and open to
-                              meet, with Pip's GATT service, and print each
-                              Pip that says hello (writes to the hello
+  lab_ble_pip.py peripheral   advertise as a Blip that is Visible and open to
+                              meet, with Blip's GATT service, and print each
+                              Blip that says hello (writes to the hello
                               characteristic). Runs until Ctrl-C.
-  lab_ble_pip.py greet        find a Pip that is Visible and open to meet,
+  lab_ble_pip.py greet        find a Blip that is Visible and open to meet,
                               connect, say hello by writing this one's
                               profile to it, and disconnect.
 
-Needs python3-dbus and python3-gi; no sudo. The lab Pip's id is random each
-run. Pips are shown as Pip-XXXX, as on Pip's own screen; no addresses are
+Needs python3-dbus and python3-gi; no sudo. The lab Blip's id is random each
+run. Blips are shown as Blip-XXXX, as on Blip's own screen; no addresses are
 printed.
 """
 import argparse
@@ -36,8 +36,8 @@ GATT_SERVICE = "org.bluez.GattService1"
 GATT_CHARACTERISTIC = "org.bluez.GattCharacteristic1"
 ADVERTISEMENT = "org.bluez.LEAdvertisement1"
 
-# Pip's 128-bit UUIDs (pip/social/stage1.h stores them little-endian; these
-# are the usual big-endian strings). The advertisement carries Pip's service
+# Blip's 128-bit UUIDs (pip/social/stage1.h stores them little-endian; these
+# are the usual big-endian strings). The advertisement carries Blip's service
 # data under SERVICE_UUID (no company ID since 2026-12-15).
 SERVICE_UUID = "7f1c1a00-5b2e-4b8e-9c55-50495046355a"
 PROFILE_UUID = "7f1c1a01-5b2e-4b8e-9c55-50495046355a"
@@ -74,7 +74,7 @@ def parse_profile(data):
 
 
 def label(pip_id):
-    return "Pip-%04X" % ((pip_id >> 48) & 0xFFFF)
+    return "Blip-%04X" % ((pip_id >> 48) & 0xFFFF)
 
 
 def find_adapter(bus):
@@ -161,7 +161,7 @@ class Advertisement(dbus.service.Object):
     def properties(self):
         # BlueZ adds the Flags AD; with the service data that's 31 bytes.
         data = dbus.Dictionary({SERVICE_UUID: dbus.Array(self.payload, signature="y")}, signature="sv")
-        # Every 200 ms, as Pip does. BlueZ's own 1.28 s is slow enough for a
+        # Every 200 ms, as Blip does. BlueZ's own 1.28 s is slow enough for a
         # Look around (30% listening for 8 s) to miss it about one time in nine.
         return {ADVERTISEMENT: {"Type": "peripheral", "ServiceData": data,
                                 "MinInterval": dbus.UInt32(200), "MaxInterval": dbus.UInt32(200)}}
@@ -180,7 +180,7 @@ def run_peripheral(bus, adapter_path, pip_id, profile):
         parsed = parse_profile(data)
         stamp = time.strftime("%H:%M:%S")
         if parsed is None or len(data) != 15:
-            print(f"{stamp} hello with {len(data)} bytes that aren't a Pip profile", flush=True)
+            print(f"{stamp} hello with {len(data)} bytes that aren't a Blip profile", flush=True)
             raise dbus.exceptions.DBusException("org.bluez.Error.InvalidValueLength")
         print(f"{stamp} hello from {label(parsed[0])}: we've met (mutual)", flush=True)
 
@@ -222,7 +222,7 @@ def run_greet(bus, adapter_path, pip_id, profile, timeout):
                                                                        dbus.Boolean(True))
     adapter.SetDiscoveryFilter({"Transport": "le", "DuplicateData": dbus.Boolean(True)})
     adapter.StartDiscovery()
-    print(f"looking for a Pip that is open to meet (up to {timeout} s), as {label(pip_id)}", flush=True)
+    print(f"looking for a Blip that is open to meet (up to {timeout} s), as {label(pip_id)}", flush=True)
     target = None
     deadline = time.time() + timeout
     try:
@@ -240,7 +240,7 @@ def run_greet(bus, adapter_path, pip_id, profile, timeout):
     finally:
         adapter.StopDiscovery()
     if target is None:
-        print("no Pip open to meet was heard (is Visible on in its Nearby tool?)", flush=True)
+        print("no Blip open to meet was heard (is Visible on in its Nearby tool?)", flush=True)
         return 1
     path, other = target
     print(f"found {label(other)}; connecting", flush=True)
@@ -279,7 +279,7 @@ def run_greet(bus, adapter_path, pip_id, profile, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=["peripheral", "greet"])
-    parser.add_argument("--timeout", type=int, default=30, help="greet: seconds to look for a Pip")
+    parser.add_argument("--timeout", type=int, default=30, help="greet: seconds to look for a Blip")
     args = parser.parse_args()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()

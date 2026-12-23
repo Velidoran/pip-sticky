@@ -86,7 +86,7 @@ struct SettingsView {
     // About
     AboutInfo about;
     int battery_percent = -1;     // -1 when unknown
-    const char *pet_name = "Pip";
+    const char *pet_name = "Blip";
     int64_t hatched_at = 0;       // epoch seconds; 0 when unknown
     int64_t now = 0;              // epoch seconds; 0 when the clock is unknown
 };

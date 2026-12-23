@@ -43,7 +43,7 @@ esp_http_client_handle_t open_client(const std::string &url, const char *key, es
     config.buffer_size = 2048;
     config.buffer_size_tx = 2048;
     config.disable_auto_redirect = true;  // the key goes to this address and nowhere else
-    config.user_agent = "Pip (reTerminal Sticky firmware)";
+    config.user_agent = "Blip (reTerminal Sticky firmware)";
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (client != nullptr) {
         char bearer[220];

@@ -233,7 +233,8 @@ struct Request {
 bool parse(const std::string &sentence, const std::vector<std::string> &lists, Request &out)
 {
     std::string text = sentence;
-    strip_leading(text, {"please ", "can you ", "could you ", "would you ", "will you ", "hey pip, ", "hey pip ",
+    strip_leading(text, {"please ", "can you ", "could you ", "would you ", "will you ", "hey blip, ", "hey blip ",
+                         "hey pip, ", "hey pip ", "blip, ", "blip ",
                          "pip, ", "pip ", "okay, ", "okay ", "ok, ", "ok ", "also ", "and ", "so, ", "so ", "oh, ",
                          "oh ", "um, ", "um ", "uh, ", "uh "});
     trim(text);

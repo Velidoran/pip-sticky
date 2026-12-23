@@ -223,7 +223,7 @@ void draw_history(Canvas &canvas, const EnvView &view)
     const int title_w = canvas.draw_text(kLeft, 92, "Indoor, past day", fonts::ui_sans_bold_22, Gray::Black);
     if (view.now <= 0) {
         canvas.draw_wrapped(kLeft, 150, right - kLeft, portrait ? 5 : 3,
-                            "Pip needs to know the time to keep a history. Set up Wi-Fi in Settings so the clock "
+                            "Blip needs to know the time to keep a history. Set up Wi-Fi in Settings so the clock "
                             "syncs.",
                             fonts::ui_sans_26, Gray::Black);
         return;
@@ -250,7 +250,7 @@ void draw_history(Canvas &canvas, const EnvView &view)
     }
     if (count == 0) {
         canvas.draw_wrapped(kLeft, 150, right - kLeft, portrait ? 5 : 3,
-                            "No readings yet. Pip takes one every half hour, even while it sleeps.", fonts::ui_sans_26,
+                            "No readings yet. Blip takes one every half hour, even while it sleeps.", fonts::ui_sans_26,
                             Gray::Black);
         return;
     }
@@ -359,7 +359,7 @@ void draw_env_content(Canvas &canvas, const EnvView &view, HitList &targets)
         const Rect stop = {right - 120, bottom_row, 120, 56};
         const int text_top = portrait ? bottom_row - 36 : 356;
         if (view.phone_open) {
-            std::snprintf(line, sizeof(line), "Phone page: http://pip.local or http://%s", view.address);
+            std::snprintf(line, sizeof(line), "Phone page: http://blip.local or http://%s", view.address);
             const int lines = canvas.draw_wrapped(kLeft, text_top, (portrait ? stop.x - 16 : right) - kLeft,
                                                   portrait ? 3 : 1, line, fonts::ui_sans_20, Gray::Black);
             std::snprintf(line, sizeof(line), "PIN %s", view.pin);

@@ -139,7 +139,7 @@ void draw_nearby(Canvas &canvas, const WifiView &view, HitList &targets)
         if (age >= 120) {
             std::snprintf(when, sizeof(when), ", %ld min ago", static_cast<long>(age / 60));
         }
-        std::snprintf(line, sizeof(line), "%d network%s, %d new to Pip%s.", survey.found, survey.found == 1 ? "" : "s",
+        std::snprintf(line, sizeof(line), "%d network%s, %d new to Blip%s.", survey.found, survey.found == 1 ? "" : "s",
                       view.new_count, when);
     }
     if (portrait) {
@@ -430,7 +430,7 @@ void draw_listen(Canvas &canvas, const WifiView &view, HitList &targets)
 
     if (heard.revision == 0 && !running) {
         canvas.draw_wrapped(kLeft, portrait ? at.summary_y + 10 : 160, canvas.width() - 2 * kLeft, portrait ? 12 : 6,
-                            "Pip listens without sending anything, channels 1 to 11 in turn: how busy each one is, "
+                            "Blip listens without sending anything, channels 1 to 11 in turn: how busy each one is, "
                             "bursts of deauth frames, and devices joining networks (EAPOL handshakes). Up to 10 "
                             "minutes. Tap a channel to stay on it.",
                             fonts::ui_sans_26, Gray::Black);
@@ -501,7 +501,7 @@ void draw_listen(Canvas &canvas, const WifiView &view, HitList &targets)
             why = heard.capture_error ? "Capture ended: is the card full?" : "No capture: is a card in, with room?";
             break;
         case net::CaptureFailure::Memory:
-            why = "No capture: Pip is short on memory.";
+            why = "No capture: Blip is short on memory.";
             break;
         case net::CaptureFailure::Full:
             why = "Capture ended: it reached 64 MB.";

@@ -61,7 +61,7 @@ Mount mount_userdata()
             ESP_LOGE(kTag, "%s has files but doesn't mount; left as it is", kPartition);
             return Mount::Damaged;
         }
-        ESP_LOGW(kTag, "%s is new to Pip; formatting it", kPartition);
+        ESP_LOGW(kTag, "%s is new to Blip; formatting it", kPartition);
         config.format_if_mount_failed = true;
         result = esp_vfs_littlefs_register(&config);
     }

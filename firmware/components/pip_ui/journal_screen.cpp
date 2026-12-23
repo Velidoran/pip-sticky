@@ -100,9 +100,9 @@ void describe_event(const state::Event &event, char *out, size_t size, bool brie
         return;
     case state::EventKind::MetPip:
         if (value <= 1) {
-            std::snprintf(out, size, "Met another Pip!");
+            std::snprintf(out, size, "Met another Blip!");
         } else {
-            std::snprintf(out, size, "Met another Pip (%d in all).", value);
+            std::snprintf(out, size, "Met another Blip (%d in all).", value);
         }
         return;
     case state::EventKind::MetPwnagotchi:
@@ -170,7 +170,7 @@ std::vector<JournalRow> journal_rows(const JournalView &view)
             shown_day = INT64_MAX;
         }
         describe_event(*event, row.text, sizeof(row.text), view.brief,
-                       view.pet != nullptr ? view.pet->name.c_str() : "Pip");
+                       view.pet != nullptr ? view.pet->name.c_str() : "Blip");
         rows.push_back(row);
     }
     return rows;

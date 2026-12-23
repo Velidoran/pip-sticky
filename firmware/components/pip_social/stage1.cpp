@@ -165,7 +165,7 @@ size_t advert_name(const uint8_t *adv, size_t length, char *name_out, size_t nam
 void short_label(uint64_t pip_id, char *out, size_t cap)
 {
     // The top 16 bits of the id, which are random, as four hex digits.
-    std::snprintf(out, cap, "Pip-%04X", static_cast<unsigned>((pip_id >> 48) & 0xFFFF));
+    std::snprintf(out, cap, "Blip-%04X", static_cast<unsigned>((pip_id >> 48) & 0xFFFF));
 }
 
 }  // namespace pip::social

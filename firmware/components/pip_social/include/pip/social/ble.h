@@ -27,7 +27,7 @@ struct Config {
     uint16_t appearance_seed = 0;
     uint8_t mood = 0;
     uint8_t flags = 0;
-    const char *name = "Pip";
+    const char *name = "Blip";
 };
 
 // One Pip heard during a scan window.

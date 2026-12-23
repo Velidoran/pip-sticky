@@ -77,7 +77,7 @@ void draw_reset_confirm(Canvas &canvas, const Rect &area, const char *pet_name, 
     canvas.draw_text(area.x + 24, area.y + area.h / 2 - 60,
                      fit_text(ask, fonts::ui_sans_bold_22, area.w - 48).c_str(), fonts::ui_sans_bold_22, Gray::Black);
     canvas.draw_wrapped(area.x + 24, area.y + area.h / 2 - 24, area.w - 48, 2,
-                        "Other Pips will meet it as if for the first time. The list of Pips met is kept.",
+                        "Other Blips will meet it as if for the first time. The list of Blips met is kept.",
                         fonts::ui_sans_20, Gray::Black);
     const int by = area.y + area.h / 2 + 40;
     add_button(canvas, targets, kTargetNearbyResetYes, {cx - 200, by, 180, 48}, "New identity", true);
@@ -105,7 +105,7 @@ void draw_nearby_content(Canvas &canvas, const NearbyView &view, HitList &target
     std::snprintf(line, sizeof(line), "You are %s", label);
     canvas.draw_text(x0, area.y + 34, line, fonts::ui_sans_bold_22, Gray::Black);
     canvas.draw_text(x0, area.y + 64,
-                     view.discoverable ? "Other Pips nearby can see you." : "Hidden: other Pips can't see you.",
+                     view.discoverable ? "Other Blips nearby can see you." : "Hidden: other Blips can't see you.",
                      fonts::ui_sans_20, Gray::Black);
 
     // Discoverable toggle and Look around.
@@ -131,21 +131,21 @@ void draw_nearby_content(Canvas &canvas, const NearbyView &view, HitList &target
     const int head_y = btn_y + btn_h + 34;
     char head[56];
     if (view.scanning) {
-        std::snprintf(head, sizeof(head), "Looking for Pips nearby...");
+        std::snprintf(head, sizeof(head), "Looking for Blips nearby...");
     } else if (count == 0) {
         std::snprintf(head, sizeof(head), "No companions met yet.");
     } else if (pwns > 0 && pips > 0) {
-        std::snprintf(head, sizeof(head), "%u Pip%s, %u Pwnagotchi%s met", static_cast<unsigned>(pips),
+        std::snprintf(head, sizeof(head), "%u Blip%s, %u Pwnagotchi%s met", static_cast<unsigned>(pips),
                       pips == 1 ? "" : "s", static_cast<unsigned>(pwns), pwns == 1 ? "" : "s");
     } else if (pwns > 0) {
         std::snprintf(head, sizeof(head), "%u Pwnagotchi%s met", static_cast<unsigned>(pwns), pwns == 1 ? "" : "s");
     } else {
         const size_t mutual = view.met->mutual_count();
         if (mutual > 0) {
-            std::snprintf(head, sizeof(head), "%u Pip%s met, %u mutual", static_cast<unsigned>(pips),
+            std::snprintf(head, sizeof(head), "%u Blip%s met, %u mutual", static_cast<unsigned>(pips),
                           pips == 1 ? "" : "s", static_cast<unsigned>(mutual));
         } else {
-            std::snprintf(head, sizeof(head), "%u Pip%s met", static_cast<unsigned>(pips), pips == 1 ? "" : "s");
+            std::snprintf(head, sizeof(head), "%u Blip%s met", static_cast<unsigned>(pips), pips == 1 ? "" : "s");
         }
     }
     canvas.draw_text(x0, head_y, head, fonts::ui_sans_bold_22, Gray::Black);
@@ -160,7 +160,7 @@ void draw_nearby_content(Canvas &canvas, const NearbyView &view, HitList &target
     const int list_bottom = footer_y - 14;
     const int max_rows = std::max(0, (list_bottom - row_top) / row_h);
     if (count == 0 && !view.scanning) {
-        canvas.draw_text(x0, row_top + 24, "Tap Look around to meet nearby Pips.", fonts::ui_sans_20, Gray::Black);
+        canvas.draw_text(x0, row_top + 24, "Tap Look around to meet nearby Blips.", fonts::ui_sans_20, Gray::Black);
         return;
     }
     const size_t shown = std::min(static_cast<size_t>(max_rows), count);

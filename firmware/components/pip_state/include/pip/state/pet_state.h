@@ -18,7 +18,7 @@ inline constexpr int kMoodMax = 100;
 
 struct PetState {
     uint32_t seq = 0;      // increases with every save; loading prefers the highest valid copy
-    std::string name = "Pip";
+    std::string name = "Blip";
     uint32_t seed = 0;     // personality and phrase choice; 0 until assigned at hatch
     int64_t hatched_at = 0;  // epoch seconds, 0 when the clock was unknown
     int64_t last_seen = 0;   // epoch seconds of the last save with a known clock

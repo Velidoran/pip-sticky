@@ -30,7 +30,7 @@ bool known(const std::string &name)
 
 const char *what(const std::string &name)
 {
-    return name == "pet.json"       ? "Pip's own memories"
+    return name == "pet.json"       ? "Blip's own memories"
            : name == "notes.json"    ? "the notes and lists"
            : name == "journal.json"  ? "the Journal"
            : name == "screen.json"   ? "how the screen is held"
@@ -213,9 +213,9 @@ bool from_json(const std::string &json, Bundle &out, std::string &problem)
     Bundle bundle;
     bool ok = false;
     if (!cJSON_IsObject(root) || !cJSON_IsNumber(format)) {
-        problem = "That isn't a Pip backup.";
+        problem = "That isn't a Blip backup.";
     } else if (format->valuedouble != 1) {
-        problem = "That backup comes from a newer Pip. Update Pip first.";
+        problem = "That backup comes from a newer Blip. Update Blip first.";
     } else if (!cJSON_IsObject(records) || (settings != nullptr && !cJSON_IsObject(settings))) {
         problem = "That backup is damaged.";
     } else {
@@ -230,7 +230,7 @@ bool from_json(const std::string &json, Bundle &out, std::string &problem)
             const std::string contents = text != nullptr ? text : "";
             cJSON_free(text);
             if (!known(name)) {
-                problem = "That backup holds something Pip doesn't know.";
+                problem = "That backup holds something Blip doesn't know.";
                 ok = false;
                 break;
             }

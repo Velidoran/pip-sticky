@@ -5,8 +5,8 @@ Usage: tools/readme_media.py RENDERS PHOTO OUT_DIR
 
   RENDERS  the folder `host/build/pip_render RENDERS` wrote. Every screen
            comes from the firmware's own drawing code, run on the host.
-  PHOTO    a photo of Pip on a Sticky, with its metadata already stripped
-           (design/pip-on-sticky.jpg).
+  PHOTO    a photo of Blip on a Sticky, with its metadata already stripped
+           (design/blip-on-sticky.jpg).
   OUT_DIR  usually media/
 
 It writes the screens in a Sticky-like frame, inked on e-paper gray, the
@@ -101,12 +101,12 @@ def banner(renders: Path) -> Image.Image:
     pitch = ImageFont.truetype(FONT, 33 * scale)
     small = ImageFont.truetype(FONT, 24 * scale)
     x = 72 * scale
-    draw.text((x, 118 * scale), "Pip", font=title, fill=INK)
+    draw.text((x, 118 * scale), "Blip", font=title, fill=INK)
     lines = ["A little creature who lives on", "your reTerminal Sticky, with", "a real toolkit around it."]
     for i, line in enumerate(lines):
         draw.text((x, (318 + 46 * i) * scale), line, font=pitch, fill=INK)
     draw.text((x, 488 * scale), "Books · voice lists · focus · weather", font=small, fill=(90, 90, 86))
-    draw.text((x, 522 * scale), "Wi-Fi monitor · Pip meets Pip", font=small, fill=(90, 90, 86))
+    draw.text((x, 522 * scale), "Wi-Fi monitor · Blip meets Blip", font=small, fill=(90, 90, 86))
 
     shots = [("portrait_reader_page", 652, 92), ("portrait_wifi_listen", 1004, 92), ("portrait_companion", 806, 52)]
     for name, left, top in shots:
@@ -177,44 +177,86 @@ def social(renders: Path) -> Image.Image:
 
     draw = ImageDraw.Draw(canvas)
     x = 68 * s
-    draw.text((x - 6 * s, 176 * s), "Pip", font=ImageFont.truetype(FONT_BOLD, 176 * s), fill=INK, anchor="ls")
+    draw.text((x - 6 * s, 176 * s), "Blip", font=ImageFont.truetype(FONT_BOLD, 176 * s), fill=INK, anchor="ls")
     pitch = ImageFont.truetype(FONT, 35 * s)
     for i, line in enumerate(["A little creature for your", "reTerminal Sticky, with a", "real toolkit around it."]):
         draw.text((x, (262 + 46 * i) * s), line, font=pitch, fill=INK, anchor="ls")
 
     label = ImageFont.truetype(FONT_BOLD, 25 * s)
     rows = [[("E-reader", True), ("Voice-to-list notes", False)],
-            [("Wi-Fi monitor", False), ("Pip meets Pip", True)]]
+            [("Wi-Fi monitor", False), ("Blip meets Blip", True)]]
     for i, row in enumerate(rows):
         left = x
         for text, filled in row:
             left += button(draw, (left, (394 + 64 * i) * s), text, label, filled, s) + 12 * s
-    draw.text((x, 574 * s), "Open source  ·  flash it from your browser", font=ImageFont.truetype(FONT, 22 * s),
+    draw.text((x, 574 * s), "Open source  ·  no app, no account", font=ImageFont.truetype(FONT, 22 * s),
               fill=MUTED, anchor="ls")
     return canvas.resize((w, h), Image.LANCZOS).convert("RGB")
 
 
-def advert(renders: Path) -> Image.Image:
+# The Sticky in design/blip-on-sticky.jpg: its corners (from the top left,
+# clockwise) and the three side buttons' rows, as fractions of its height.
+PHOTO_CORNERS = ((1170, 585), (2052, 586), (2066, 2001), (1177, 2019))
+PHOTO_BUTTONS = ((0.108, 0.171), (0.221, 0.309), (0.328, 0.417))
+
+
+def solve(rows: list) -> list:
+    """Solves a small linear system: each row its coefficients, then the value."""
+    n = len(rows)
+    for i in range(n):
+        pivot = max(range(i, n), key=lambda r: abs(rows[r][i]))
+        rows[i], rows[pivot] = rows[pivot], rows[i]
+        rows[i] = [v / rows[i][i] for v in rows[i]]
+        for r in range(n):
+            if r != i:
+                rows[r] = [v - rows[r][i] * w for v, w in zip(rows[r], rows[i])]
+    return [row[n] for row in rows]
+
+
+def device_photo(photo: Path, height: int) -> Image.Image:
+    """The real Sticky cut out of its photo: straightened, with the shade's
+    blue tint taken out, on a transparent background."""
+    w, h, side = 890, 1424, 12  # its size in the photo, and room for the buttons
+    rows = []
+    for (x, y), (u, v) in zip(((0, 0), (w, 0), (w, h), (0, h)), PHOTO_CORNERS):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+    flat = Image.open(photo).convert("RGB").transform((w + side, h), Image.PERSPECTIVE, solve(rows), Image.BICUBIC)
+    # Paper white from the screen's own blank paper, then a little more light.
+    patch = flat.crop((600, 780, 740, 850)).resize((1, 1), Image.BOX).getpixel((0, 0))
+    curves = []
+    for level, target in zip(patch, (238, 236, 229)):
+        curves += [min(255, round(255 * (v * target / level / 255) ** 1.12)) for v in range(256)]
+    flat = flat.point(curves)
+    s = 4
+    mask = Image.new("L", ((w + side) * s, h * s), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle((2 * s, 2 * s, (w - 2) * s, (h - 2) * s), 24 * s, fill=255)
+    for top, bottom in PHOTO_BUTTONS:
+        draw.rounded_rectangle(((w - 14) * s, top * h * s, (w + side - 3) * s, bottom * h * s), 7 * s, fill=255)
+    out = flat.convert("RGBA")
+    out.putalpha(mask.resize(flat.size, Image.LANCZOS))
+    return out.resize((round(out.width * height / h), height), Image.LANCZOS)
+
+
+def advert(renders: Path, photo: Path) -> Image.Image:
     """1600 x 1200 (4:3) for the Playground card, which fits a picture into a
-    4:3 box: Pip large on the left, the four-player life counter above, and a
-    book page, a voice note made into a list and the Wi-Fi monitor below. No
-    words, because the card prints Pip's name and summary right under it."""
+    4:3 box and serves it 480 pixels wide. The photo of the real device is most
+    of it, as the form asks; beside it the name in type that reads at that
+    size, a book page, the Wi-Fi monitor and the four-player life counter."""
     w, h, s = 1600, 1200, 2
-    canvas = Image.new("RGBA", (w * s, h * s), BACKDROP + (255,))
+    canvas = Image.new("RGBA", (w * s, h * s), ACCENT + (255,))
     draw = ImageDraw.Draw(canvas)
+    draw.ellipse((-160 * s, 40 * s, 960 * s, 1160 * s), fill=(249, 238, 200))
     for y in range(20, h, 40):
         for x in range(20, w, 40):
-            draw.ellipse(((x - 2) * s, (y - 2) * s, (x + 2) * s, (y + 2) * s), fill=DOT)
-    cx, cy, r = 700, 620, 560
-    draw.ellipse(((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s), fill=ACCENT)
+            draw.ellipse(((x - 2) * s, (y - 2) * s, (x + 2) * s, (y + 2) * s), fill=(231, 208, 133))
 
     # (render, height for upright screens or width for sideways ones, angle, center)
     devices = [
-        ("portrait_companion", 920, -3, (400, 615)),
-        ("life_four", 700, -3, (1150, 295)),
-        ("portrait_reader_page", 480, 5, (870, 905)),
-        ("portrait_wifi_listen", 480, -5, (1422, 905)),
-        ("portrait_voice_open", 490, 0, (1148, 912)),
+        ("portrait_reader_page", 640, -5, (985, 818)),
+        ("portrait_wifi_listen", 640, 5, (1372, 818)),
+        ("life_four", 600, 0, (1185, 1012)),
     ]
     for name, size, angle, (x, y) in devices:
         frame = framed(Image.open(renders / f"{name}.png"), bezel=22, radius=34)
@@ -224,7 +266,34 @@ def advert(renders: Path) -> Image.Image:
             frame = frame.resize((round(frame.width * size * s / frame.height), size * s), Image.LANCZOS)
         frame = frame.rotate(angle, resample=Image.BICUBIC, expand=True)
         place(canvas, frame, (x * s, y * s), 16 * s, (7 * s, 14 * s), 80)
+    real = device_photo(photo, 1130 * s).rotate(-3, resample=Image.BICUBIC, expand=True)
+    place(canvas, real, (398 * s, 600 * s), 26 * s, (12 * s, 24 * s), 130)
+
+    draw = ImageDraw.Draw(canvas)
+    draw.text((806 * s, 292 * s), "Blip", font=ImageFont.truetype(FONT_BOLD, 296 * s), fill=INK, anchor="ls")
+    draw.text((826 * s, 424 * s), "A little pet, a real toolkit", font=ImageFont.truetype(FONT_BOLD, 49 * s),
+              fill=INK, anchor="ls")
     return canvas.resize((w, h), Image.LANCZOS).convert("RGB")
+
+
+def logo(renders: Path) -> Image.Image:
+    """1024 x 1024 for the Playground's logo: Blip's face from the first screen
+    of the welcome, on the warm circle."""
+    side, s = 1024, 2
+    canvas = Image.new("RGB", (side * s, side * s), BACKDROP)
+    ImageDraw.Draw(canvas).ellipse((40 * s, 40 * s, (side - 40) * s, (side - 40) * s), fill=ACCENT)
+    page = Image.open(renders / "portrait_welcome_name.png").convert("L")
+    art = page.crop((110, 62, 370, 322))  # Blip, antennae to feet
+    size = 760 * s
+    lines = art.resize((size, size), Image.LANCZOS)
+    # White paper inside the outline only: flood the outside from a corner.
+    outside = art.point(lambda v: 255 if v > 127 else 0)
+    ImageDraw.floodfill(outside, (0, 0), 128)
+    inside = outside.point(lambda v: 0 if v == 128 else 255).resize((size, size), Image.LANCZOS)
+    at = ((side * s - size) // 2, (side * s - size) // 2)
+    canvas.paste(Image.new("RGB", (size, size), PAPER), at, inside)
+    canvas.paste(Image.new("RGB", (size, size), INK), at, lines.point(lambda v: 255 - v))
+    return canvas.resize((side, side), Image.LANCZOS)
 
 
 def main() -> int:
@@ -243,13 +312,14 @@ def main() -> int:
 
     banner(renders).save(out / "banner.png", optimize=True)
     social(renders).save(out / "social-preview.png", optimize=True)
-    advert(renders).save(out / "playground-preview.jpg", quality=90, optimize=True, progressive=True)
+    logo(renders).save(out / "logo.png", optimize=True)
+    advert(renders, photo).save(out / "playground-preview.jpg", quality=90, optimize=True, progressive=True)
 
-    picture = Image.open(photo).convert("RGB")
-    # The device and the hand holding it, without most of the window behind.
-    crop = picture.crop((120, 210, 1080, 1650))
-    crop.resize((600, 900), Image.LANCZOS).save(out / "pip-on-sticky.jpg", quality=86, optimize=True,
-                                                 progressive=True)
+    # The device on the desk, turned into an upright 2:3 picture.
+    picture = Image.open(photo).convert("RGB").crop((1090, 480, 2146, 2064))
+    picture = picture.point([min(255, round(255 * (v / 255 * g) ** 0.94)) for g in (1.10, 1.05, 1.0) for v in range(256)])
+    picture.resize((600, 900), Image.LANCZOS).save(out / "blip-on-sticky.jpg", quality=88, optimize=True,
+                                                   progressive=True)
 
     for path in sorted(out.rglob("*")):
         if path.is_file():

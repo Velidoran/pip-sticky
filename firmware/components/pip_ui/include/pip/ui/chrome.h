@@ -55,7 +55,7 @@ struct PortalView {
 };
 
 struct StatusModel {
-    const char *title = "Pip";
+    const char *title = "Blip";
     bool title_is_back = false;  // register the title as kTargetBack
     const char *job = nullptr;   // background job pill, e.g. "Focus 24m"
     bool job_is_target = false;  // register the pill as kTargetStatusPill

@@ -161,7 +161,7 @@ def read_wav(data):
     except (wave.Error, EOFError) as error:
         raise Refused(400, "invalid_request_error", f"That isn't a WAV file ({error}).")
     if shape != (RATE, 1, 2):
-        raise Refused(400, "invalid_request_error", "The bridge takes 16 kHz, 16-bit mono WAV, as Pip records.")
+        raise Refused(400, "invalid_request_error", "The bridge takes 16 kHz, 16-bit mono WAV, as Blip records.")
     return numpy.frombuffer(pcm, dtype="<i2").astype(numpy.float32) / 32768.0
 
 
@@ -323,7 +323,7 @@ def token_command(args):
             print(f"{'Replaced' if replaced else 'Added'} the token for {args.name}; it's in {args.file}.")
         else:
             print(f"{'New token' if not replaced else 'Replacement token'} for {args.name}, shown only now.")
-            print("Enter it on Pip's setup page, under Voice notes:\n")
+            print("Enter it on Blip's setup page, under Voice notes:\n")
             print(f"    {token}\n")
     elif args.action == "list":
         for entry in tokens.load():
@@ -338,7 +338,7 @@ def main():
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("serve", help="load the model and answer Pip")
+    commands.add_parser("serve", help="load the model and answer Blip")
     token = commands.add_parser("token", help="add, list or remove a device's token")
     token.add_argument("action", choices=["add", "list", "remove"])
     token.add_argument("name", nargs="?", default="")

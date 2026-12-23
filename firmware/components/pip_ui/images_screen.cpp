@@ -296,7 +296,7 @@ void ImagesScreen::render_list(Canvas &canvas, HitList &targets, const ImagesVie
     int text_top = line_y + 8;  // where the rows must end
     if (portal.open) {
         char line[96];
-        std::snprintf(line, sizeof(line), "On your phone: http://pip.local or http://%s", portal.address);
+        std::snprintf(line, sizeof(line), "On your phone: http://blip.local or http://%s", portal.address);
         const int lines = portrait ? 2 : 1;
         const int first = line_y - 30 - (lines - 1) * fonts::ui_sans_20.line_height;
         canvas.draw_wrapped(kLeft, first, right - kLeft, lines, line, fonts::ui_sans_20, Gray::Black);
@@ -320,7 +320,7 @@ void ImagesScreen::render_list(Canvas &canvas, HitList &targets, const ImagesVie
         return;
     case Shelf::NoCard:
         canvas.draw_wrapped(kLeft, kRowsTop + 40, right - kLeft, 3,
-                            "Pictures live on Pip's microSD card, in pip/images. Put one in to keep them.",
+                            "Pictures live on Blip's microSD card, in pip/images. Put one in to keep them.",
                             fonts::ui_sans_26, Gray::Black);
         return;
     case Shelf::Ready:
@@ -329,7 +329,7 @@ void ImagesScreen::render_list(Canvas &canvas, HitList &targets, const ImagesVie
     if (entries_.empty()) {
         canvas.draw_wrapped(kLeft, kRowsTop + 40, right - kLeft, portrait ? 5 : 3,
                             "No pictures yet. Tap Phone page, then send them from the Pictures part of the page: it "
-                            "crops each one and turns it into Pip's four grays.",
+                            "crops each one and turns it into Blip's four grays.",
                             fonts::ui_sans_26, Gray::Black);
         return;
     }

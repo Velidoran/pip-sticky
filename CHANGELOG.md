@@ -1,6 +1,24 @@
 # Changes
 
-Pip is experimental firmware, tested on one reTerminal Sticky.
+Blip is experimental firmware, tested on one reTerminal Sticky. It was called
+Pip up to 0.10.0.
+
+## 0.11.0 (2026-12-23)
+
+**Pip is now called Blip.** Nothing else changes.
+
+- New pets are named Blip unless you choose a name. **A pet you already have
+  keeps its name,** Pip included; the phone page renames it.
+- The phone page is at `http://blip.local`. The QR code works as before.
+- The setup hotspot and the Nearby tool say `Blip-` and four characters. Blips
+  and older Pips still recognize each other.
+- "Hey Blip, add milk to the shopping list" works, and "Hey Pip" still does.
+- The card's `pip` folder, `pip_firmware.bin` and the backup format keep their
+  names, so updates from 0.9.0 and 0.10.0, books and old backups all still
+  work.
+- There's also a single merged image, for the Sticky Playground. Use it for a
+  first install only: over an older version it clears the saved Wi-Fi details,
+  the weather town, the time zone and your birthday.
 
 ## 0.10.0 (2026-12-23)
 

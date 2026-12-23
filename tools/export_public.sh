@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Pip's public source tree from this repository: the firmware, the host
+# Builds Blip's public source tree from this repository: the firmware, the host
 # build, the transcription bridge, the user and developer tools, the README with
 # its pictures (media/), the change list and the license. The development logs, CLAUDE.md,
 # spikes, design mockups, reference archives and the Wi-Fi lab scripts stay out
@@ -9,7 +9,7 @@
 #   DEST     a new or empty directory
 #   VERSION  the release version, written to firmware/version.txt, which
 #            ESP-IDF uses as the app version when PROJECT_VER isn't set
-#            (default 0.10.0)
+#            (default 0.11.0)
 #   REF      the commit to export (default HEAD; uncommitted changes are not
 #            included), or WORKTREE for the files as they are now (tracked and
 #            new ones, not ignored ones): for trying the export out
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 dest="${1:?usage: tools/export_public.sh DEST [VERSION] [REF]}"
-version="${2:-0.10.0}"
+version="${2:-0.11.0}"
 ref="${3:-HEAD}"
 root="$(git rev-parse --show-toplevel)"
 
@@ -28,7 +28,7 @@ if [ -e "$dest" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
     exit 1
 fi
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
-    echo "export: '$version' isn't a version like 0.10.0" >&2
+    echo "export: '$version' isn't a version like 0.11.0" >&2
     exit 1
 fi
 
@@ -104,5 +104,5 @@ else
     commit="$(git -C "$root" rev-parse --short "$ref")"
 fi
 files="$(find "$dest" -type f | wc -l)"
-echo "export: Pip $version from $commit into $dest ($files files)"
+echo "export: Blip $version from $commit into $dest ($files files)"
 echo "export: enable the secret scan in a clone with: git config core.hooksPath .githooks"

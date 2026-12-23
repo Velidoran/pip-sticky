@@ -23,7 +23,7 @@ bool https_get(const std::string &url, size_t max_bytes, std::string &body, int 
     config.crt_bundle_attach = esp_crt_bundle_attach;
     config.timeout_ms = kTimeoutMs;
     config.buffer_size = 2048;
-    config.user_agent = "Pip (reTerminal Sticky firmware)";
+    config.user_agent = "Blip (reTerminal Sticky firmware)";
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (client == nullptr) {
         return false;

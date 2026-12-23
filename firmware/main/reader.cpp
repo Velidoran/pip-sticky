@@ -46,9 +46,9 @@ constexpr uint32_t kYieldBytes = 64 * 1024;
 constexpr char kUploadTemp[] = "/sdcard/pip/books/.upload.part";  // hidden from the library
 constexpr size_t kUploadChunk = 16 * 1024;
 constexpr uint32_t kWebWaitMs = 5000;  // the phone page waits this long for the card
-constexpr char kOpenOnPip[] = "That book is open in Pip's Reader. Go back to the library on Pip, then try again.";
-constexpr char kNoCard[] = "Pip's microSD card isn't in, or isn't ready yet.";
-constexpr char kBusy[] = "Pip is busy with its card. Try again in a moment.";
+constexpr char kOpenOnPip[] = "That book is open in Blip's Reader. Go back to the library on Blip, then try again.";
+constexpr char kNoCard[] = "Blip's microSD card isn't in, or isn't ready yet.";
+constexpr char kBusy[] = "Blip is busy with its card. Try again in a moment.";
 // Covers, in each book's cache folder (the 1 is the cover version: a later
 // firmware that decodes more kinds bumps it, and looks again).
 constexpr char kThumbFile[] = "/thumb1.g8";   // the library's
@@ -1116,7 +1116,7 @@ void prepare_sleep(pip::ui::Shell &shell)
     {
         FilesLock lock;
         if (!s_card_ok || !load_meta(dir, meta)) {
-            ESP_LOGW(kTag, "the sleep screen's book isn't on the card: snoozing Pip instead");
+            ESP_LOGW(kTag, "the sleep screen's book isn't on the card: snoozing Blip instead");
             return;
         }
         have = read_gray(dir + kCoverFile, kCoverBoxW, kCoverBoxH, s_sleep_cover);
@@ -1255,12 +1255,12 @@ bool web_book_upload(const std::string &name, size_t size, int (*receive)(void *
 {
     saved = books::upload_name(name);
     if (saved.empty()) {
-        problem = "Pip reads EPUB and TXT books only.";
+        problem = "Blip reads EPUB and TXT books only.";
         return false;
     }
     Buffer buffer(kUploadChunk);
     if (buffer.data == nullptr) {
-        problem = "Pip is short of memory just now. Try again.";
+        problem = "Blip is short of memory just now. Try again.";
         return false;
     }
     {
@@ -1276,7 +1276,7 @@ bool web_book_upload(const std::string &name, size_t size, int (*receive)(void *
         mkdir(kBooksDir, 0775);
         s_upload = std::fopen(kUploadTemp, "wb");
         if (s_upload == nullptr) {
-            problem = "Pip couldn't write to its card.";
+            problem = "Blip couldn't write to its card.";
             return false;
         }
         std::setvbuf(s_upload, nullptr, _IONBF, 0);  // whole chunks straight from internal RAM
@@ -1297,26 +1297,26 @@ bool web_book_upload(const std::string &name, size_t size, int (*receive)(void *
         const int64_t write_start = esp_timer_get_time();
         FilesLock lock;
         if (s_upload == nullptr) {
-            problem = "Pip went to sleep, so it didn't keep the book.";  // close_for_sleep() removed the file
+            problem = "Blip went to sleep, so it didn't keep the book.";  // close_for_sleep() removed the file
             return false;
         }
         if (filled > 0 && std::fwrite(buffer.data, 1, filled, s_upload) != filled) {
-            problem = "Pip couldn't write the book to its card. Is the card full?";
+            problem = "Blip couldn't write the book to its card. Is the card full?";
         } else if (filled < want) {
-            problem = "The upload stopped, so Pip didn't keep the book.";
+            problem = "The upload stopped, so Blip didn't keep the book.";
         }
         writing_us += esp_timer_get_time() - write_start;
         received += filled;
     }
     FilesLock lock;
     if (s_upload == nullptr) {
-        problem = "Pip went to sleep, so it didn't keep the book.";
+        problem = "Blip went to sleep, so it didn't keep the book.";
         return false;
     }
     const bool closed = std::fclose(s_upload) == 0;
     s_upload = nullptr;
     if (problem.empty() && !closed) {
-        problem = "Pip couldn't write the book to its card. Is the card full?";
+        problem = "Blip couldn't write the book to its card. Is the card full?";
     }
     if (problem.empty() && same_file(saved, s_busy_file)) {
         problem = kOpenOnPip;  // opened while it arrived
@@ -1349,7 +1349,7 @@ bool web_book_upload(const std::string &name, size_t size, int (*receive)(void *
     }
     if (std::rename(kUploadTemp, target.c_str()) != 0) {
         std::remove(kUploadTemp);
-        problem = "Pip couldn't keep the book on its card.";
+        problem = "Blip couldn't keep the book on its card.";
         return false;
     }
     s_shelf_changed = true;
@@ -1368,7 +1368,7 @@ bool web_book_delete(const std::string &name, std::string &problem)
     }
     const long size = is_book_name(name) ? file_size(book_path(name)) : -1;
     if (size < 0) {
-        problem = "That book isn't on Pip's card any more.";
+        problem = "That book isn't on Blip's card any more.";
         return false;
     }
     if (same_file(name, s_busy_file)) {
@@ -1376,7 +1376,7 @@ bool web_book_delete(const std::string &name, std::string &problem)
         return false;
     }
     if (std::remove(book_path(name).c_str()) != 0) {
-        problem = "Pip couldn't delete it from the card.";
+        problem = "Blip couldn't delete it from the card.";
         return false;
     }
     remove_cache(books::book_id(name, static_cast<uint32_t>(size)));

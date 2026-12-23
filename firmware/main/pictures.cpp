@@ -300,7 +300,7 @@ size_t prepare_sleep(pip::ui::Shell &shell, bool advance)
     }
     Lock lock;
     if (!s_card_ok) {
-        ESP_LOGW(kTag, "no card for the sleep picture: snoozing Pip instead");
+        ESP_LOGW(kTag, "no card for the sleep picture: snoozing Blip instead");
         return 0;
     }
     const std::vector<std::string> names = list_names();
@@ -318,7 +318,7 @@ size_t prepare_sleep(pip::ui::Shell &shell, bool advance)
     if (read_file(chosen, info, s_pixels, nullptr)) {
         shell.set_sleep_picture(s_pixels, info);
     } else {
-        ESP_LOGW(kTag, "the sleep picture didn't load: snoozing Pip instead");
+        ESP_LOGW(kTag, "the sleep picture didn't load: snoozing Blip instead");
     }
     return names.size();
 }
@@ -392,12 +392,12 @@ bool web_upload(const std::string &name, const std::string &bytes, std::string &
     saved = gfx::picture_name(name);
     Buffer chunk(kChunk);
     if (chunk.data == nullptr) {
-        problem = "Pip is short of memory just now. Try again.";
+        problem = "Blip is short of memory just now. Try again.";
         return false;
     }
     Lock lock(pdMS_TO_TICKS(kWebWaitMs));
     if (!lock.held || !s_card_ok) {
-        problem = lock.held ? "Pip's microSD card isn't in, or isn't ready yet." : "Pip is busy with its card. Try again.";
+        problem = lock.held ? "Blip's microSD card isn't in, or isn't ready yet." : "Blip is busy with its card. Try again.";
         return false;
     }
     mkdir(kDir, 0775);
@@ -418,7 +418,7 @@ bool web_upload(const std::string &name, const std::string &bytes, std::string &
     }
     if (!ok) {
         std::remove(kUploadTemp);
-        problem = "Pip couldn't keep the picture on its card. Is the card full?";
+        problem = "Blip couldn't keep the picture on its card. Is the card full?";
         return false;
     }
     s_changed = true;
@@ -439,16 +439,16 @@ bool web_read(const std::string &name, std::string &bytes)
 bool web_delete(const std::string &name, std::string &problem)
 {
     if (!gfx::is_picture_name(name)) {
-        problem = "That isn't a picture on Pip's card.";
+        problem = "That isn't a picture on Blip's card.";
         return false;
     }
     Lock lock(pdMS_TO_TICKS(kWebWaitMs));
     if (!lock.held || !s_card_ok) {
-        problem = lock.held ? "Pip's microSD card isn't in, or isn't ready yet." : "Pip is busy with its card. Try again.";
+        problem = lock.held ? "Blip's microSD card isn't in, or isn't ready yet." : "Blip is busy with its card. Try again.";
         return false;
     }
     if (std::remove(path_of(name).c_str()) != 0) {
-        problem = "That picture isn't on Pip's card any more.";
+        problem = "That picture isn't on Blip's card any more.";
         return false;
     }
     s_changed = true;
@@ -460,17 +460,17 @@ bool web_sleep(const std::string &show, const std::string &picture, std::string 
 {
     state::SleepShow choice = state::SleepShow::Pip;
     if (!state::sleep_show_from_name(show, choice)) {
-        problem = "Pip doesn't know that sleep screen.";
+        problem = "Blip doesn't know that sleep screen.";
         return false;
     }
     const bool needs_picture = choice == state::SleepShow::Picture || choice == state::SleepShow::PictureWithPip;
     Lock lock(pdMS_TO_TICKS(kWebWaitMs));
     if (!lock.held) {
-        problem = "Pip is busy with its card. Try again.";
+        problem = "Blip is busy with its card. Try again.";
         return false;
     }
     if (needs_picture && (!gfx::is_picture_name(picture) || !s_card_ok || !exists(picture))) {
-        problem = "Choose a picture that's on Pip's card first.";
+        problem = "Choose a picture that's on Blip's card first.";
         return false;
     }
     s_choice_waiting = true;

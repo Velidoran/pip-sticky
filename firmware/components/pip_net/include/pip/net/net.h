@@ -19,7 +19,7 @@
 //     clock over SNTP, then switch the radio off again;
 //   - the Wi-Fi tool: a survey of nearby networks, a connection check, and
 //     listening without sending (channel activity, deauth, handshakes);
-//   - the phone page: on the home network, at http://pip.local, a PIN-protected
+//   - the phone page: on the home network, at http://blip.local, a PIN-protected
 //     editor for notes and lists, the weather's place and the time zone,
 //     voice notes to play and download, books for the Reader, pictures and
 //     the sleep screen, backup and restore, and firmware upload;

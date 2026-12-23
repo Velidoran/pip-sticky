@@ -125,22 +125,22 @@ const char *Upload::begin(const uint8_t *head, size_t size, size_t image_size)
     std::memcpy(&desc, head + sizeof(image) + sizeof(esp_image_segment_header_t), sizeof(desc));
     if (image.magic != ESP_IMAGE_HEADER_MAGIC || image.chip_id != ESP_CHIP_ID_ESP32S3 ||
         desc.magic_word != ESP_APP_DESC_MAGIC_WORD) {
-        return "That isn't firmware for Pip's chip.";
+        return "That isn't firmware for Blip's chip.";
     }
     const esp_app_desc_t *running = esp_app_get_description();
     if (std::strncmp(desc.project_name, running->project_name, sizeof(desc.project_name)) != 0) {
-        return "That firmware isn't Pip's (a spike or another project?).";
+        return "That firmware isn't Blip's (a spike or another project?).";
     }
     if (std::memcmp(desc.app_elf_sha256, running->app_elf_sha256, sizeof(desc.app_elf_sha256)) == 0) {
-        return "That's the firmware Pip is already running.";
+        return "That's the firmware Blip is already running.";
     }
     target_ = esp_ota_get_next_update_partition(nullptr);
     if (target_ == nullptr || image_size > target_->size) {
-        return "That file is too big for Pip.";
+        return "That file is too big for Blip.";
     }
     // The real size, so only that much is erased (see install_from_sd).
     if (esp_ota_begin(target_, image_size, &handle_) != ESP_OK) {
-        return "Pip couldn't start writing the firmware.";
+        return "Blip couldn't start writing the firmware.";
     }
     open_ = true;
     std::snprintf(version_, sizeof(version_), "%s", desc.version);

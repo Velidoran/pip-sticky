@@ -37,7 +37,7 @@ void take_survey(pip::ui::Shell &shell, bool storage_ok)
         const esp_err_t result = pip::storage::write_atomic(kSeenRecord, s_seen.to_json());
         ESP_LOGI(kTag, "saved the networks met: %s", esp_err_to_name(result));
     }
-    ESP_LOGI(kTag, "survey: %d shown, %d new to Pip", survey.count, fresh);
+    ESP_LOGI(kTag, "survey: %d shown, %d new to Blip", survey.count, fresh);
     shell.set_survey(survey, is_new, fresh, wall_now(), now_ms());
 }
 
@@ -79,7 +79,7 @@ void finish_listen_networks(pip::ui::Shell &shell, bool storage_ok)
     }
     s_seen_unsaved = false;
     const int counted = shell.listen_finished(wall_now(), now_ms());
-    ESP_LOGI(kTag, "listen: %d network(s) new to Pip this session", counted);
+    ESP_LOGI(kTag, "listen: %d network(s) new to Blip this session", counted);
 }
 
 // Wi-Fi captures on the card (pip/capture): the phone page lists, downloads

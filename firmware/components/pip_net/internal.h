@@ -223,7 +223,7 @@ void portal_set_pin(const char *pin);
 
 struct PageHooks;
 void editor_set_hooks(const PageHooks &hooks);
-// Starts the web server and mDNS (pip.local). False: not enough memory for it.
+// Starts the web server and mDNS (blip.local). False: not enough memory for it.
 bool editor_open(const char *pin);
 void editor_close();
 bool editor_take_pin_reset();  // true once after too many wrong PINs

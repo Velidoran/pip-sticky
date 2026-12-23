@@ -112,7 +112,7 @@ void take_synced_clock(pip::ui::Shell &shell)
     const pip::state::CivilTime t = pip::state::from_epoch(offset + now_ms() / 1000);
     const esp_err_t written = bsp::rtc_write({t.year, t.month, t.day, t.hour, t.minute, t.second});
     if (s_wall_valid) {
-        ESP_LOGI(kTag, "clock synced: Pip's clock was %+" PRId64 " s off (positive: ahead); RTC write %s",
+        ESP_LOGI(kTag, "clock synced: Blip's clock was %+" PRId64 " s off (positive: ahead); RTC write %s",
                  s_wall_offset - offset, esp_err_to_name(written));
     } else {
         ESP_LOGI(kTag, "clock synced: the time was unknown; RTC write %s", esp_err_to_name(written));

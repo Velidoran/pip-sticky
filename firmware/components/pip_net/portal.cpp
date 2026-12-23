@@ -54,7 +54,7 @@ struct Lock {
 
 constexpr char kPageHead[] =
     "<!doctype html><html><head><meta charset=\"utf-8\">"
-    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Pip setup</title>"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Blip setup</title>"
     "<style>body{font-family:system-ui,sans-serif;max-width:30em;margin:1em auto;padding:0 1em;line-height:1.4}"
     "label{display:block;margin-top:1em}input{width:100%;font-size:1.1em;padding:.4em;box-sizing:border-box}"
     "input[type=checkbox]{width:auto}h2{font-size:1.2em;margin-top:1.5em}"
@@ -62,7 +62,7 @@ constexpr char kPageHead[] =
 
 // The form's parts, around what depends on what Pip already knows.
 constexpr char kFormWifi[] =
-    "<p>Pip joins this Wi-Fi to check the details, then keeps them encrypted and never shows them again. It "
+    "<p>Blip joins this Wi-Fi to check the details, then keeps them encrypted and never shows them again. It "
     "remembers up to four networks; a name it already knows gets the new password.</p>"
     "<form method=\"post\" action=\"/save\" autocomplete=\"off\">"
     "<label>Wi-Fi name<input name=\"ssid\" maxlength=\"32\" autocapitalize=\"none\" "
@@ -81,7 +81,7 @@ constexpr char kFormZone[] =
     "<p class=\"hint\" id=\"zt\"></p><p class=\"hint\">Weather data by Open-Meteo.com (CC BY 4.0).</p>";
 constexpr char kFormVoice[] =
     "<details><summary>Voice notes as text (optional)</summary>"
-    "<p class=\"hint\">Pip sends voice notes to your own transcription bridge for their text.</p>"
+    "<p class=\"hint\">Blip sends voice notes to your own transcription bridge for their text.</p>"
     "<label>Bridge address<input name=\"service\" maxlength=\"95\" placeholder=\"http://192.168.1.10:8178\" "
     "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\"></label>"
     "<label>Bridge token (or an OpenAI API key, with no address)<input id=\"k\" name=\"key\" type=\"password\" "
@@ -90,7 +90,7 @@ constexpr char kFormVoice[] =
     "</label><p class=\"hint\">";
 constexpr char kFormEnd[] =
     "</p></details>"
-    "<label>Setup PIN (on Pip's screen)<input name=\"pin\" inputmode=\"numeric\" maxlength=\"6\" required></label>"
+    "<label>Setup PIN (on Blip's screen)<input name=\"pin\" inputmode=\"numeric\" maxlength=\"6\" required></label>"
     "<button>Save and connect</button></form>";
 // Fills in the phone's time zone and, until Pip has a town, the units its
 // region uses. Without scripts Pip goes by the town's offset instead.
@@ -98,7 +98,7 @@ constexpr char kFormScript[] =
     "<script>" PIP_PHONE_ZONE_JS
     "try{const z=phoneZone(),$=i=>document.getElementById(i);$('zn').value=z.name;$('zr').value=z.rule;"
     "$('zh').value=z.twelve_hour?'1':'0';"
-    "if(!zone)$('zt').textContent='Pip takes the time zone from this phone: '+z.name+'.'}"
+    "if(!zone)$('zt').textContent='Blip takes the time zone from this phone: '+z.name+'.'}"
     "catch(e){}"
     "if(!place&&/-(US|LR|BS|BZ|KY|PW|FM|MH)\\b/i.test(navigator.language))document.getElementById('u').value='f'"
     "</script>";
@@ -160,7 +160,7 @@ bool pin_matches(const char *body)
 
 esp_err_t handle_form(httpd_req_t *req)
 {
-    std::string page = "<h1>Pip setup</h1>";
+    std::string page = "<h1>Blip setup</h1>";
     SetupKnown known;
     {
         Lock lock;
@@ -175,9 +175,9 @@ esp_err_t handle_form(httpd_req_t *req)
     // Before anything is saved on this unit, say that the save makes Pip's
     // permanent encryption key (the user's choice for release, 2026-12-15).
     if (known.wifi) {
-        page += "<p class=\"hint\">Leave both empty to keep the networks Pip knows.</p>";
+        page += "<p class=\"hint\">Leave both empty to keep the networks Blip knows.</p>";
     } else if (!store_is_open()) {
-        page += "<p class=\"hint\">This first save also makes the key that encrypts your details. It stays in Pip's "
+        page += "<p class=\"hint\">This first save also makes the key that encrypts your details. It stays in Blip's "
                 "chip for good; other firmware still installs afterwards.</p>";
     }
     page += kFormPlace;
@@ -185,9 +185,9 @@ esp_err_t handle_form(httpd_req_t *req)
     page += kFormZone;
     page += std::string("<input name=\"had\" type=\"hidden\" value=\"") + (known.fahrenheit ? "f" : "c") + "\">";
     if (known.place) {
-        page += "<p class=\"hint\">Pip has a town already. Leave it empty to keep it.</p>";
+        page += "<p class=\"hint\">Blip has a town already. Leave it empty to keep it.</p>";
     }
-    page += "<h2>Pip's name (optional)</h2><label>What to call Pip<input name=\"name\" maxlength=\"16\" placeholder=\"" +
+    page += "<h2>Blip's name (optional)</h2><label>What to call Blip<input name=\"name\" maxlength=\"16\" placeholder=\"" +
             html_escape(pet_name()) + "\"></label>";
     page += kFormVoice;
     page += known.key ? "Transcription is set. Leave these empty to keep it, or enter just a new token."
@@ -211,9 +211,9 @@ esp_err_t handle_save(httpd_req_t *req)
     {
         Lock lock;
         if (!pin_matches(body)) {
-            problem = "Wrong PIN. Check Pip's screen.";
+            problem = "Wrong PIN. Check Blip's screen.";
         } else if (s_phase == SetupPhase::Connecting || s_submitted) {
-            problem = "Pip is still trying the last details.";
+            problem = "Blip is still trying the last details.";
         }
     }
     if (problem == nullptr) {
@@ -279,7 +279,7 @@ esp_err_t handle_save(httpd_req_t *req)
     }
     wipe(&entered, sizeof(entered));
     ESP_LOGI(kTag, "setup: details received");
-    return send_page(req, "<p>Connecting to your Wi-Fi&hellip; This page updates by itself, and Pip's screen "
+    return send_page(req, "<p>Connecting to your Wi-Fi&hellip; This page updates by itself, and Blip's screen "
                           "shows the result too.</p>",
                      true);
 }
@@ -304,7 +304,7 @@ esp_err_t handle_status(httpd_req_t *req)
             if (s_key_saved) {
                 page += "<p>Your transcription token is saved.</p>";
             }
-            page += "<p>Pip turns this network off in a minute. You can close this page.</p>";
+            page += "<p>Blip turns this network off in a minute. You can close this page.</p>";
             break;
         case SetupPhase::Failed:
             page = "<p>" + html_escape(s_detail) + "</p><p><a href=\"/\">Try again</a></p>";

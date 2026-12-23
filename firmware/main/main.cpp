@@ -89,10 +89,10 @@ extern "C" void app_main()
         load_encounters();
     } else {
         new_identity();  // an ephemeral BLE identity this session
-        ESP_LOGE(kTag, "userdata unavailable; Pip's state will not persist this session");
+        ESP_LOGE(kTag, "userdata unavailable; Blip's state will not persist this session");
     }
     engine.wake(wall_now(), esp_random());
-    ESP_LOGI(kTag, "Pip is %s (seed %" PRIu32 "), cheer %d, energy %d: \"%s\"", pip::pet::trait_name(engine.trait()),
+    ESP_LOGI(kTag, "Blip is %s (seed %" PRIu32 "), cheer %d, energy %d: \"%s\"", pip::pet::trait_name(engine.trait()),
              s_pet.seed, s_pet.cheer, s_pet.energy, engine.line());
     engine.take_changed();
     bool boot_saved = false;
@@ -280,7 +280,7 @@ extern "C" void app_main()
         cfg.appearance_seed = static_cast<uint16_t>(esp_random());
         cfg.mood = 2;
         cfg.flags = soc::kFlagDiscoverable;
-        cfg.name = "Pip";
+        cfg.name = "Blip";
         char label[16];
         soc::short_label(cfg.pip_id, label, sizeof(label));
         if (soc::ble::start(cfg)) {
@@ -291,7 +291,7 @@ extern "C" void app_main()
             vTaskDelay(pdMS_TO_TICKS(10500));
             soc::ble::Sighting heard[16];
             const size_t n = soc::ble::take_sightings(heard, 16);
-            ESP_LOGW(kTag, "BLE SMOKE: heard %u Pip peer(s); still advertising; internal RAM %u KB free",
+            ESP_LOGW(kTag, "BLE SMOKE: heard %u Blip peer(s); still advertising; internal RAM %u KB free",
                      static_cast<unsigned>(n), static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
         } else {
             ESP_LOGE(kTag, "BLE SMOKE: BLE did not start");

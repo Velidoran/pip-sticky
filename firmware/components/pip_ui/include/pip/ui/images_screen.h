@@ -39,7 +39,7 @@ struct ImagesView {
     state::SleepShow sleep = state::SleepShow::Pip;
     const std::string *sleep_picture = nullptr;  // the chosen picture's file
     state::PictureChange change = state::PictureChange::Never;
-    const char *pet_name = "Pip";
+    const char *pet_name = "Blip";
 };
 
 // The Images tool (plan §4.5): the pictures on the card (pip/images, sent

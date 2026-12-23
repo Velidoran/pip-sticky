@@ -77,7 +77,7 @@ bool parse_advert(const uint8_t *adv, size_t length, Profile &out);
 // length written (0 if none).
 size_t advert_name(const uint8_t *adv, size_t length, char *name_out, size_t name_cap);
 
-// A short, stable, human label for an id, e.g. "Pip-3F9A". out needs >= 9 bytes.
+// A short, stable, human label for an id, e.g. "Blip-3F9A". out needs >= 10 bytes.
 void short_label(uint64_t pip_id, char *out, size_t cap);
 
 }  // namespace pip::social

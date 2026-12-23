@@ -72,7 +72,7 @@ bool s_place_fahrenheit = false;
 bool s_place_ok = false;
 char s_place_result[80] = "";
 
-std::string s_pet_name = "Pip";  // under s_lock, like the new one below
+std::string s_pet_name = "Blip";  // under s_lock, like the new one below
 std::string s_new_name;          // from a page, for the main loop; empty when none
 
 std::atomic<bool> s_restart{false};  // a firmware upload finished
@@ -221,7 +221,7 @@ bool set_place(const char *query, bool fahrenheit, char *result, size_t size)
         }
         const std::string label = notes::clean(place.label, 63, false);
         if (store_save_place(label.c_str(), place.latitude, place.longitude) != ESP_OK) {
-            std::snprintf(result, size, "Pip couldn't save the place.");
+            std::snprintf(result, size, "Blip couldn't save the place.");
             return false;
         }
         update([&](Status &s) { set_text(s.place, sizeof(s.place), label.c_str()); });
@@ -260,9 +260,9 @@ const char *sent_sentence(Sent sent)
 {
     switch (sent) {
     case Sent::Refused:
-        return "The transcription service turned down Pip's key.";
+        return "The transcription service turned down Blip's key.";
     case Sent::Unreachable:
-        return "Pip couldn't reach the transcription service.";
+        return "Blip couldn't reach the transcription service.";
     default:
         return "The transcription service couldn't take a note.";
     }
@@ -694,7 +694,7 @@ const char *try_transcription(const Submission &entered, bool &saved, char *hint
     const char *problem = nullptr;
     if (checked == Sent::Done) {
         if (store_save_service(base) != ESP_OK || store_save_key(key) != ESP_OK) {
-            problem = "Pip couldn't save the transcription details. Try again.";
+            problem = "Blip couldn't save the transcription details. Try again.";
         } else {
             saved = true;
             key_hint(key, hint, hint_size);
@@ -702,7 +702,7 @@ const char *try_transcription(const Submission &entered, bool &saved, char *hint
     } else if (checked == Sent::Refused) {
         problem = is_openai(base) ? "OpenAI didn't accept that key." : "The bridge didn't accept that token.";
     } else if (checked == Sent::Unreachable) {
-        problem = "Pip couldn't reach the bridge at that address. Is it running, and on this network?";
+        problem = "Blip couldn't reach the bridge at that address. Is it running, and on this network?";
     } else {
         problem = "Something answered at that address, but not like a transcription service.";
     }
@@ -741,8 +741,8 @@ bool try_submission(Submission &entered)
     if (!joined) {
         char detail[120];
         std::snprintf(detail, sizeof(detail),
-                      new_wifi ? "Pip couldn't join that network: %s. Check the name and the password."
-                               : "Pip couldn't join a saved network: %s.",
+                      new_wifi ? "Blip couldn't join that network: %s. Check the name and the password."
+                               : "Blip couldn't join a saved network: %s.",
                       link_reason_text(reason));
         portal_set_phase(SetupPhase::Failed, detail);
         update([&](Status &s) {
@@ -754,7 +754,7 @@ bool try_submission(Submission &entered)
     }
     const esp_err_t saved = new_wifi ? store_add_wifi(entered.wifi, slot) : ESP_OK;
     if (saved != ESP_OK) {
-        portal_set_phase(SetupPhase::Failed, "Pip joined your Wi-Fi but couldn't save the details. Try again.");
+        portal_set_phase(SetupPhase::Failed, "Blip joined your Wi-Fi but couldn't save the details. Try again.");
         update([](Status &s) {
             set_text(s.setup_line, sizeof(s.setup_line), "Joined, but saving failed. Try again on the page.");
         });
@@ -818,9 +818,9 @@ bool try_submission(Submission &entered)
         portal_set_phase(SetupPhase::Failed, detail);
     } else {
         std::snprintf(detail, sizeof(detail), "%s%s%s%s%s%s",
-                      !new_wifi ? "Pip joined your Wi-Fi."
-                      : synced  ? "Wi-Fi connected and saved, and Pip set its clock."
-                                : "Wi-Fi connected and saved. (Pip couldn't set its clock yet.)",
+                      !new_wifi ? "Blip joined your Wi-Fi."
+                      : synced  ? "Wi-Fi connected and saved, and Blip set its clock."
+                                : "Wi-Fi connected and saved. (Blip couldn't set its clock yet.)",
                       place[0] != '\0' ? " The weather is for " : "", place, place[0] != '\0' ? "." : "",
                       !units_only ? "" : entered.fahrenheit ? " Temperatures are in °F now." : " Temperatures are in °C now.",
                       voice_saved ? " Voice notes go to your transcription service now." : "");
@@ -835,11 +835,11 @@ bool try_submission(Submission &entered)
 bool run_setup()
 {
     link_start();  // esp_random() draws on RF noise while the radio runs
-    char name[12] = "Pip-";
+    char name[12] = "Blip-";  // and four characters
     for (int i = 0; i < 4; ++i) {
-        name[4 + i] = random_char();
+        name[5 + i] = random_char();
     }
-    name[8] = '\0';
+    name[9] = '\0';
     char passphrase[16] = "";
     for (int i = 0, at = 0; i < 12; ++i) {
         if (i == 4 || i == 8) {
@@ -857,7 +857,7 @@ bool run_setup()
         wipe(passphrase, sizeof(passphrase));
         wipe(pin, sizeof(pin));
         update([](Status &s) {
-            set_text(s.result, sizeof(s.result), "Pip is short on memory. Let it sleep, then try again.");
+            set_text(s.result, sizeof(s.result), "Blip is short on memory. Let it sleep, then try again.");
         });
         return false;
     }
@@ -993,7 +993,7 @@ bool run_portal()
         wipe(pin, sizeof(pin));
         update([](Status &s) {
             s.activity = Activity::Off;
-            set_text(s.portal_line, sizeof(s.portal_line), "Pip is short on memory. Let it sleep, then try again.");
+            set_text(s.portal_line, sizeof(s.portal_line), "Blip is short on memory. Let it sleep, then try again.");
         });
         return false;
     }
@@ -1413,7 +1413,7 @@ bool page_set_place(const char *query, bool fahrenheit, char *label, size_t size
     {
         Lock lock;
         if (s_place_pending) {
-            std::snprintf(label, size, "Pip is still looking up the last place.");
+            std::snprintf(label, size, "Blip is still looking up the last place.");
             return false;
         }
         xSemaphoreTake(s_place_done, 0);  // drop a stale answer
@@ -1422,7 +1422,7 @@ bool page_set_place(const char *query, bool fahrenheit, char *label, size_t size
         s_place_pending = true;
     }
     if (xSemaphoreTake(s_place_done, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
-        std::snprintf(label, size, "Pip is still looking. Reload the page in a moment.");
+        std::snprintf(label, size, "Blip is still looking. Reload the page in a moment.");
         return false;
     }
     Lock lock;
@@ -1437,7 +1437,7 @@ const char *page_set_name(const char *name)
         return "Type a name first.";
     }
     if (!state::can_draw_name(clean)) {
-        return "Pip can't draw some of those letters yet. Try another name.";
+        return "Blip can't draw some of those letters yet. Try another name.";
     }
     Lock lock;
     if (clean != s_pet_name) {
@@ -1475,7 +1475,7 @@ bool take_name(std::string &name)
 bool page_set_zone(const char *name, const char *rule, bool twelve_hour)
 {
     if (!check_zone(name, rule)) {
-        ESP_LOGW(kTag, "time zone from the page refused: not a name and rule Pip can use");
+        ESP_LOGW(kTag, "time zone from the page refused: not a name and rule Blip can use");
         return false;
     }
     if (store_save_zone(name, rule, twelve_hour) != ESP_OK) {

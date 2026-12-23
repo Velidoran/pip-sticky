@@ -79,7 +79,7 @@ void draw_networks(Canvas &canvas, const SettingsView &view, HitList &targets)
     canvas.draw_text(at.left, 104, "Wi-Fi", fonts::ui_sans_bold_40, Gray::Black);
     if (!net.ready) {
         canvas.draw_wrapped(at.left, 156, at.right - at.left, 3,
-                            "Pip's encrypted storage didn't open, so Wi-Fi can't be set up.", fonts::ui_sans_26,
+                            "Blip's encrypted storage didn't open, so Wi-Fi can't be set up.", fonts::ui_sans_26,
                             Gray::Black);
         add_button(canvas, targets, kTargetNetworksBack, at.button(at.portrait ? 3 : 2), "Back", false);
         return;
@@ -253,7 +253,7 @@ void draw_screen(Canvas &canvas, const SettingsView &view, HitList &targets)
 void describe_service(const NetView &net, char *out, size_t size)
 {
     if (net.voice_service[0] == '\0') {
-        std::snprintf(out, size, "No transcription service yet: add your bridge on Pip's setup page.");
+        std::snprintf(out, size, "No transcription service yet: add your bridge on Blip's setup page.");
     } else if (std::strcmp(net.voice_service, "OpenAI") == 0) {
         std::snprintf(out, size, "Transcribed by OpenAI, with the key ending in %s.", net.key_hint);
     } else {
@@ -272,7 +272,7 @@ void clock_line(const SettingsView &view, char *out, size_t size)
         state::format_clock(t, view.twelve_hour, time, sizeof(time));
         std::snprintf(out, size, "Synced %04d-%02d-%02d %s", t.year, t.month, t.day, time);
     } else {
-        std::snprintf(out, size, view.clock_known ? "From Pip's clock chip, not synced yet" : "Unknown until it syncs");
+        std::snprintf(out, size, view.clock_known ? "From Blip's clock chip, not synced yet" : "Unknown until it syncs");
     }
 }
 
@@ -419,9 +419,9 @@ void draw_clock_page(Canvas &canvas, const SettingsView &view, HitList &targets)
     y += step * std::max(zone_lines, 1) + 4;
     const char *note = net.result;
     if (!net.ready) {
-        note = "Pip's encrypted storage didn't open, so the clock can't sync.";
+        note = "Blip's encrypted storage didn't open, so the clock can't sync.";
     } else if (!net.wifi_saved) {
-        note = "Pip sets its clock over your Wi-Fi. Set up Wi-Fi first.";
+        note = "Blip sets its clock over your Wi-Fi. Set up Wi-Fi first.";
     } else if (net.activity == NetActivity::Syncing) {
         note = "Joining your Wi-Fi to set the clock...";
     } else if (note[0] == '\0') {
@@ -466,7 +466,7 @@ void draw_phone_page(Canvas &canvas, const SettingsView &view, HitList &targets)
         }
         const int room = at.right - x;
         canvas.draw_text(x, y, "Scan the code, or open", fonts::ui_sans_20, Gray::Black);
-        canvas.draw_text(x, y + 34, "http://pip.local", fonts::ui_sans_26, Gray::Black);
+        canvas.draw_text(x, y + 34, "http://blip.local", fonts::ui_sans_26, Gray::Black);
         std::snprintf(line, sizeof(line), "or http://%s", portal.address);
         canvas.draw_text(x, y + 68, fit_text(line, fonts::ui_sans_26, room).c_str(), fonts::ui_sans_26, Gray::Black);
         std::snprintf(line, sizeof(line), "PIN %s", portal.pin);
@@ -480,7 +480,7 @@ void draw_phone_page(Canvas &canvas, const SettingsView &view, HitList &targets)
     canvas.draw_text(at.left, 104, "Phone page", fonts::ui_sans_bold_40, Gray::Black);
     int y = 150;
     y += fonts::ui_sans_26.line_height *
-         canvas.draw_wrapped(at.left, y, width, 3, "Use Pip from a phone or computer on your Wi-Fi:", fonts::ui_sans_26,
+         canvas.draw_wrapped(at.left, y, width, 3, "Use Blip from a phone or computer on your Wi-Fi:", fonts::ui_sans_26,
                              Gray::Black);
     const char *uses[] = {
         "notes and lists, books, pictures and voice notes",
@@ -496,15 +496,15 @@ void draw_phone_page(Canvas &canvas, const SettingsView &view, HitList &targets)
     const char *note = portal.line;
     bool can_open = false;
     if (!net.ready) {
-        note = "Pip's encrypted storage didn't open, so the phone page can't start.";
+        note = "Blip's encrypted storage didn't open, so the phone page can't start.";
     } else if (!net.wifi_saved) {
         note = "It needs your home Wi-Fi: set that up first.";
     } else if (portal.joining) {
         note = "Joining your Wi-Fi for the phone page...";
     } else if (net.activity == NetActivity::Listening) {
-        note = "Pip is listening to Wi-Fi. Stop that first, in the Wi-Fi tool.";
+        note = "Blip is listening to Wi-Fi. Stop that first, in the Wi-Fi tool.";
     } else if (net.activity != NetActivity::Off) {
-        note = "Pip's Wi-Fi is busy for a moment...";
+        note = "Blip's Wi-Fi is busy for a moment...";
     } else {
         can_open = true;
     }

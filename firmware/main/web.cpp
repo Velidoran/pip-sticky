@@ -56,7 +56,7 @@ std::string web_backup()
 bool web_restore(const std::string &json, std::string &problem)
 {
     if (s_restore_ready) {
-        problem = "Pip is already restoring a backup.";
+        problem = "Blip is already restoring a backup.";
         return false;
     }
     pip::backup::Bundle bundle;

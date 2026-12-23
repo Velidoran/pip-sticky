@@ -72,7 +72,7 @@ void draw_summary(Canvas &canvas, const VoiceView &view, int waiting, HitList &t
     if (waiting == 0) {
         std::snprintf(line, sizeof(line), "Tap a note to read it. The phone page plays and downloads them.");
     } else if (!view.service) {
-        std::snprintf(line, sizeof(line), "%d waiting for text: add your transcription bridge on Pip's setup page.",
+        std::snprintf(line, sizeof(line), "%d waiting for text: add your transcription bridge on Blip's setup page.",
                       waiting);
     } else if (view.sending) {
         std::snprintf(line, sizeof(line), "%s", view.service_line[0] != '\0' ? view.service_line : "Sending...");
@@ -164,9 +164,9 @@ void draw_open_note(Canvas &canvas, const VoiceView &view, const voice::Note &no
     const int buttons = buttons_top(canvas);
     if (!note.has_text) {
         canvas.draw_wrapped(kLeft, 160, edge - kLeft, portrait ? 5 : 3,
-                            view.service ? "Waiting for its text. Pip sends it to your transcription bridge the next "
+                            view.service ? "Waiting for its text. Blip sends it to your transcription bridge the next "
                                            "time it's online."
-                                         : "Waiting for its text. Add your transcription bridge on Pip's setup page.",
+                                         : "Waiting for its text. Add your transcription bridge on Blip's setup page.",
                             fonts::ui_sans_26, Gray::Black);
         if (view.service && !view.sending) {
             add_button(canvas, targets, kTargetVoiceSend, {kLeft, buttons, 200, 56}, "Send now", true);

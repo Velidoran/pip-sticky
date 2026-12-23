@@ -92,7 +92,7 @@ bool ensure_social()
     cfg.appearance_seed = s_social_seed;
     cfg.mood = social_mood();
     cfg.flags = 0;
-    cfg.name = "Pip";
+    cfg.name = "Blip";
     if (pip::social::ble::start(cfg)) {
         s_social_started = true;
         ESP_LOGI(kTag, "social: BLE up; internal RAM %u KB free",
@@ -175,10 +175,10 @@ void collect_sightings(pip::ui::Shell &shell)
     if (met_new > 0) {
         add_event(shell, {wall_now(), pip::state::EventKind::MetPip,
                           static_cast<int32_t>(s_encounters.size()), 0});
-        ESP_LOGI(kTag, "social: met %d new Pip(s)", met_new);
+        ESP_LOGI(kTag, "social: met %d new Blip(s)", met_new);
     }
     if (n > 0) {
-        ESP_LOGI(kTag, "social: said hello to %d of %u Pip(s)", greeted, static_cast<unsigned>(n));
+        ESP_LOGI(kTag, "social: said hello to %d of %u Blip(s)", greeted, static_cast<unsigned>(n));
     }
 }
 
@@ -213,7 +213,7 @@ void collect_greetings(pip::ui::Shell &shell)
         add_event(shell, {wall_now(), pip::state::EventKind::MetPip,
                           static_cast<int32_t>(s_encounters.size()), 0});
     }
-    ESP_LOGI(kTag, "social: %u Pip(s) said hello (%d new, %d over the hour's limit)", static_cast<unsigned>(n),
+    ESP_LOGI(kTag, "social: %u Blip(s) said hello (%d new, %d over the hour's limit)", static_cast<unsigned>(n),
              met_new, ignored);
 }
 
