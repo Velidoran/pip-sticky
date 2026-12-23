@@ -51,6 +51,7 @@
 #include "pip/ui/qr.h"
 #include "pip/ui/screens.h"
 #include "pip/ui/settings.h"
+#include "pip/storage/record_file.h"
 #include "pip/voice/extract.h"
 #include "pip/voice/voice.h"
 #include "pip/ui/shell.h"
@@ -958,6 +959,266 @@ void test_pet_engine()
     pip::state::PetState tired;
     tired.energy = 20;
     CHECK(Engine(tired).resting_expression() == Expression::Sleepy);
+}
+
+// After a flat battery Pip boots without a clock: the saves that follow must
+// still number on from the last one, or the old record wins at the next wake
+// and the session is lost (review finding 8, 2026-12-22).
+void test_focus_after_flat_battery()
+{
+    using pip::focus::Phase;
+    std::string saved;  // focus.json, and its .bak, as write_atomic() leaves them
+    std::string backup;
+    const auto write = [&](const std::string &json) {
+        backup = saved;
+        saved = json;
+    };
+    const auto copies = [&] { return std::vector<std::string>{saved, "", backup}; };
+    pip::focus::Timer idle;
+    write(idle.to_json(39));
+    write(idle.to_json(40));
+
+    CHECK(pip::focus::newest_seq(copies()) == 40);
+    CHECK(pip::focus::newest_seq({"", "", ""}) == 0);
+    CHECK(pip::focus::newest_seq({"not a record", "", idle.to_json(7)}) == 7);
+
+    // Booted with no clock, then the clock came back and a session started.
+    uint32_t seq = pip::focus::newest_seq(copies());
+    pip::focus::Timer timer;
+    timer.start_work(1793974340);
+    write(timer.to_json(++seq));
+    pip::focus::Timer woke;
+    uint32_t loaded = 0;
+    CHECK(pip::focus::load_newest(copies(), woke, loaded) == 0 && loaded == 41);
+    CHECK(woke.phase() == Phase::Work);
+}
+
+// The setup hotspot's time: every try starts it again, so a second one isn't
+// cut off by the first one's minute (review finding 12, 2026-12-22).
+void test_setup_window()
+{
+    using pip::net::SetupWindow;
+    using End = SetupWindow::End;
+    constexpr int64_t kSecond = 1000000;
+    constexpr int64_t kMinute = 60 * kSecond;
+    const int64_t opened = 5000 * kSecond;
+    SetupWindow window;
+    window.open(opened);
+    CHECK(window.check(opened + 10 * kMinute) == End::None && !window.worked());
+    CHECK(window.check(opened + 10 * kMinute + 1) == End::TimedOut);
+
+    // A wrong password in the ninth minute gets ten more, not one.
+    window.tried(opened + 9 * kMinute, false);
+    CHECK(window.check(opened + 18 * kMinute) == End::None && !window.worked());
+    CHECK(window.check(opened + 20 * kMinute) == End::TimedOut);
+
+    // One that works leaves a minute for its result.
+    const int64_t done = opened + 12 * kMinute;
+    window.tried(done, true);
+    CHECK(window.check(done + kMinute) == End::None && window.worked());
+    CHECK(window.check(done + kMinute + 1) == End::Done);
+
+    // A second network 40 s later, with a wrong password: time to try again.
+    const int64_t second = done + 40 * kSecond;
+    window.tried(second, false);
+    CHECK(window.check(done + kMinute + 1) == End::None);
+    CHECK(window.check(second + 9 * kMinute) == End::None && window.worked());
+    CHECK(window.check(second + 10 * kMinute + 1) == End::Done);  // something was saved: not "timed out"
+    window.tried(second + kMinute, true);
+    CHECK(window.check(second + 2 * kMinute + 1) == End::Done);
+
+    window.open(opened);  // the next hotspot
+    CHECK(!window.worked() && window.check(opened + 10 * kMinute + 1) == End::TimedOut);
+}
+
+// °C and °F on the setup page: a change counts without a town, and what the
+// page showed already doesn't (review finding 11, 2026-12-22).
+void test_setup_units()
+{
+    bool fahrenheit = false;
+    CHECK(pip::net::units_changed("ssid=&units=f&had=c&place=", fahrenheit) && fahrenheit);
+    CHECK(pip::net::units_changed("units=c&had=f", fahrenheit) && !fahrenheit);
+    CHECK(!pip::net::units_changed("units=f&had=f", fahrenheit) && fahrenheit);
+    CHECK(!pip::net::units_changed("units=c&had=c", fahrenheit) && !fahrenheit);
+    // Without either one, nothing was chosen.
+    CHECK(!pip::net::units_changed("units=f", fahrenheit) && fahrenheit);
+    CHECK(!pip::net::units_changed("had=f", fahrenheit) && !fahrenheit);
+    CHECK(!pip::net::units_changed("units=&had=c", fahrenheit) && !fahrenheit);
+    CHECK(!pip::net::units_changed("", fahrenheit) && !fahrenheit);
+}
+
+// The PIN on Pip's screen: five wrong ones use it up at once, three used up lock the page.
+void test_pin_guard()
+{
+    using pip::net::PinGuard;
+    using Answer = PinGuard::Answer;
+    PinGuard guard;
+    CHECK(guard.check("") == Answer::UsedUp && guard.check("123456") == Answer::UsedUp);  // no page open
+    CHECK(!guard.take_used_up() && !guard.locked());
+
+    guard.open("123456");
+    CHECK(guard.check("123456") == Answer::Right);
+    for (const char *wrong : {"", "12345", "1234567", "123457"}) {
+        CHECK(guard.check(wrong) == Answer::Wrong);
+    }
+    CHECK(guard.check("123456") == Answer::Right);  // starts the five again
+    for (int i = 0; i < 4; ++i) {
+        CHECK(guard.check("000000") == Answer::Wrong);
+    }
+    CHECK(!guard.take_used_up());
+    CHECK(guard.check("000000") == Answer::UsedUp);
+    CHECK(guard.check("123456") == Answer::UsedUp);  // the old PIN is no good, before a new one shows
+    CHECK(guard.take_used_up() && !guard.take_used_up() && !guard.locked());
+
+    guard.renew("654321");
+    CHECK(guard.check("654321") == Answer::Right && guard.check("123456") == Answer::Wrong);
+    // Signing in doesn't forget the PINs already used up.
+    guard.renew("222222");
+    for (int i = 0; i < 5; ++i) {
+        guard.check("000000");
+    }
+    CHECK(guard.take_used_up() && !guard.locked());
+    guard.renew("333333");
+    int tries = 0;
+    while (!guard.locked() && tries < 100) {
+        guard.check("000000");
+        ++tries;
+    }
+    CHECK(tries == 5 && guard.check("333333") == Answer::UsedUp);
+    guard.open("444444");  // the page opened again on Pip
+    CHECK(!guard.locked() && guard.check("444444") == Answer::Right);
+    guard.close();
+    CHECK(guard.check("444444") == Answer::UsedUp && !guard.take_used_up());
+}
+
+// A notes book at every limit still loads after a save, and fits in a backup
+// (review finding 1, 2026-12-22: past 64 KB it loaded as an empty book, and
+// the second edit after that deleted the last good copy).
+void test_large_notes()
+{
+    namespace notes = pip::notes;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("pip-notes-" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const std::string path = (dir / "notes.json").string();
+    const auto put = [](const std::string &file, const std::string &contents) {
+        std::ofstream(file, std::ios::binary) << contents;
+    };
+
+    // The most a book can hold, in the text that takes the most room in JSON
+    // (every character escaped), and in ordinary text.
+    for (const std::string fill : {"\"", "a"}) {
+        const auto text = [&](size_t bytes) {
+            std::string out;
+            while (out.size() < bytes) {
+                out += fill;
+            }
+            return out;
+        };
+        notes::Book book;
+        book.seq = 41;
+        uint32_t id = 1;
+        const size_t lists = notes::kMaxTotalItems / notes::kMaxItems;
+        for (size_t i = 0; i < notes::kMaxEntries; ++i) {
+            notes::Entry entry;
+            entry.id = id++;
+            entry.title = text(notes::kMaxTitleBytes);
+            entry.updated_at = 1797972677;
+            if (i < lists) {
+                for (size_t n = 0; n < notes::kMaxItems; ++n) {
+                    entry.items.push_back({id++, text(notes::kMaxItemBytes), n % 2 == 0});
+                }
+            } else {
+                entry.kind = notes::Kind::Note;
+                entry.body = text(notes::kMaxBodyBytes);
+            }
+            book.entries.push_back(entry);
+        }
+        book.next_id = id;
+        const std::string json = notes::to_json(book);
+        CHECK(json.size() > 64 * 1024 && json.size() <= pip::storage::kMaxRecordBytes);
+        put(path, json);
+        const std::string read = pip::storage::read_file(path);
+        CHECK(read == json);
+        notes::Book loaded;
+        CHECK(notes::load_newest({read, "", ""}, loaded) == 0 && loaded.seq == 41);
+        CHECK(loaded.entries.size() == notes::kMaxEntries && notes::to_json(loaded) == json);
+
+        pip::backup::Bundle bundle;
+        bundle.records.emplace_back("notes.json", json);
+        const std::string backup = pip::backup::to_json(bundle);
+        CHECK(backup.size() + 200 * 1024 <= pip::net::kMaxBackupBytes);  // room for the other records
+        pip::backup::Bundle restored;
+        std::string problem;
+        CHECK(pip::backup::from_json(backup, restored, problem));
+        CHECK(restored.records.size() == 1 && restored.records[0].second == json);
+    }
+
+    // A file no record can be isn't read in part.
+    put(path, std::string(pip::storage::kMaxRecordBytes + 1, 'x'));
+    CHECK(pip::storage::read_file(path).empty());
+    CHECK(pip::storage::read_file((dir / "missing.json").string()).empty());
+
+    // One that doesn't load is kept aside, so saves can't delete it.
+    put(path, "{\"v\":1,\"seq\":9,\"entr");
+    put(path + ".bak", "older");
+    CHECK(pip::storage::set_aside(path) == 2);
+    CHECK(!fs::exists(path) && !fs::exists(path + ".bak"));
+    CHECK(pip::storage::read_file(path + ".bad") == "{\"v\":1,\"seq\":9,\"entr");
+    CHECK(pip::storage::read_file(path + ".bak.bad") == "older");
+    CHECK(pip::storage::set_aside(path) == 0);  // nothing left; what's kept stays
+    CHECK(fs::exists(path + ".bad"));
+
+    // The transcript beside a voice note: replaced so that a power cut at any
+    // point leaves one that loads.
+    {
+        namespace vc = pip::voice;
+        const std::string note = (dir / "v123.json").string();
+        const std::string tmp = (dir / "v123.tmp").string();
+        const std::string bak = (dir / "v123.bak").string();
+        vc::Transcript first;
+        first.text = "milk and \"eggs\"";
+        vc::Transcript second = first;
+        second.noted = true;
+        vc::Transcript out;
+        CHECK(!vc::load_transcript(note, out));
+        CHECK(vc::save_transcript(note, first) && vc::load_transcript(note, out) && out.text == first.text && !out.noted);
+        CHECK(vc::save_transcript(note, second) && vc::load_transcript(note, out) && out.noted);
+        CHECK(!fs::exists(tmp) && !fs::exists(bak));
+        // Cut while writing the new copy.
+        put(tmp, vc::to_json(first).substr(0, 12));
+        CHECK(vc::load_transcript(note, out) && out.noted);
+        // Cut between the renames: the new copy waits as .tmp, the old is .bak.
+        fs::rename(note, bak);
+        put(tmp, vc::to_json(second));
+        CHECK(vc::load_transcript(note, out) && out.noted);
+        // The next save works from there too, and clears up.
+        CHECK(vc::save_transcript(note, first) && vc::load_transcript(note, out) && !out.noted);
+        CHECK(fs::exists(note) && !fs::exists(tmp) && !fs::exists(bak));
+        // Only the old copy left.
+        fs::rename(note, bak);
+        put(tmp, "{\"v\":1,");
+        CHECK(vc::load_transcript(note, out) && out.text == first.text);
+        vc::delete_transcript(note);
+        CHECK(!fs::exists(note) && !fs::exists(tmp) && !fs::exists(bak));
+        // The longest text loads, with every byte escaped.
+        vc::Transcript longest;
+        longest.text = std::string(vc::kMaxTextBytes, '\x01');
+        CHECK(vc::save_transcript(note, longest) && vc::load_transcript(note, out) && out.text == longest.text);
+        vc::delete_transcript(note);
+        CHECK(!vc::save_transcript((dir / "no such folder" / "v1.json").string(), first));
+    }
+    fs::remove_all(dir);
+
+    // A flash block that starts like LittleFS's superblock has held Pip's files.
+    uint8_t block[4096];
+    std::memset(block, 0xFF, sizeof(block));
+    CHECK(!pip::storage::looks_like_littlefs(block, sizeof(block)));  // erased
+    std::memcpy(block + 8, "littlefs", 8);
+    CHECK(pip::storage::looks_like_littlefs(block, sizeof(block)) && !pip::storage::looks_like_littlefs(block, 12));
+    std::memset(block, 0, sizeof(block));
+    std::memcpy(block + 200, "littlefs", 8);  // in some other file's contents
+    CHECK(!pip::storage::looks_like_littlefs(block, sizeof(block)));
 }
 
 void test_focus_timer()
@@ -2779,6 +3040,22 @@ void test_shell_voice()
     CHECK(shell.take_voice_request() == Voice::Stop);
     shell.voice_stopped(false, "That was too short to keep.", 5100);
     CHECK(!shell.recording() && shell.face() == pip::ui::Expression::Neutral);
+    // What Pip says is built in a buffer that's gone before the next frame:
+    // the shell keeps its own copy (question marks on the device, 2026-12-22).
+    {
+        const auto says = [&](auto &&tell, const char *want) {
+            char line[64];
+            std::snprintf(line, sizeof(line), "%s", want);
+            tell(line);
+            std::memset(line, 0xC3, sizeof(line) - 1);  // whatever used that memory next
+            line[sizeof(line) - 1] = '\0';
+            shell.render(f.canvas);
+            CHECK(std::strcmp(shell.speech(), want) == 0);
+        };
+        says([&](const char *line) { shell.voice_stopped(true, line, 5110); }, "Saved a 4-second voice note.");
+        says([&](const char *line) { shell.voice_added(true, line, false, 5120); }, "Added 3 items to Shopping.");
+        says([&](const char *line) { shell.voice_added(false, line, false, 5130); }, "That list is full.");
+    }
 
     // The notes: a Voice button in Notes, the list, Delete asking first.
     std::vector<vc::Note> notes;
@@ -3111,10 +3388,11 @@ void test_settings_pages()
         {"open", true, true, ui::NetActivity::Portal, true},
         {"listening", true, true, ui::NetActivity::Listening, false},
     };
-    const int rows[] = {ui::kTargetNetworks, ui::kTargetClockPage, ui::kTargetScreen, ui::kTargetVoicePage,
-                        ui::kTargetPhonePage, ui::kTargetAboutPage};
+    const int rows[] = {ui::kTargetNetworks, ui::kTargetClockPage, ui::kTargetScreen, ui::kTargetSoundPage,
+                        ui::kTargetVoicePage, ui::kTargetPhonePage, ui::kTargetAboutPage};
     const ui::SettingsPage pages[] = {ui::SettingsPage::Wifi,  ui::SettingsPage::Clock, ui::SettingsPage::Screen,
-                                      ui::SettingsPage::Voice, ui::SettingsPage::Phone, ui::SettingsPage::About};
+                                      ui::SettingsPage::Sound, ui::SettingsPage::Voice, ui::SettingsPage::Phone,
+                                      ui::SettingsPage::About};
     uint32_t revision = 1;
     uint32_t at = 100;
     for (const bool portrait : {false, true}) {
@@ -3797,6 +4075,37 @@ void test_listen_tally()
         CHECK(net::handshake_message(m2.data() + 34, 20) == 2);  // no nonce to look at: message 2
     }
 
+    // A network's key stays its own while the list re-sorts, and never finds
+    // another network, not even in a later session.
+    {
+        static net::ListenTally k;
+        k.reset();
+        net::Listening rows;
+        uint8_t got[6] = {};
+        feed(k, leave_frame(a, true), 6, 100);
+        feed(k, leave_frame(a, true), 6, 200);
+        feed(k, leave_frame(b, true), 1, 300);
+        k.fill(rows);
+        CHECK(rows.notable_count == 2);
+        const uint32_t key_a = rows.notable[0].key;
+        const uint32_t key_b = rows.notable[1].key;
+        CHECK(key_a != 0 && key_b != 0 && key_a != key_b);
+        CHECK(k.bssid_of(key_a, got) && std::memcmp(got, a, 6) == 0);
+        for (int i = 0; i < 4; ++i) {
+            feed(k, leave_frame(b, true), 1, 400 + i);  // b overtakes a
+        }
+        k.fill(rows);
+        CHECK(rows.notable[0].key == key_b && rows.notable[1].key == key_a);
+        CHECK(k.bssid_of(key_a, got) && std::memcmp(got, a, 6) == 0);
+        CHECK(k.bssid_of(key_b, got) && std::memcmp(got, b, 6) == 0);
+        CHECK(!k.bssid_of(0, got) && !k.bssid_of(key_b + 50, got));
+        k.reset();
+        feed(k, leave_frame(c, true), 6, 100);
+        CHECK(!k.bssid_of(key_a, got) && !k.bssid_of(key_b, got));
+        k.fill(rows);
+        CHECK(k.bssid_of(rows.notable[0].key, got) && std::memcmp(got, c, 6) == 0);
+    }
+
     static net::ListenTally t;  // 5 KB
     t.reset();
     net::Listening out;
@@ -3955,6 +4264,27 @@ void test_listen_tally()
     full.reset();
     full.fill(out);
     CHECK(out.frames == 0 && out.networks == 0 && out.notable_count == 0 && full.overflow() == 0 && out.rate[1] == 0);
+
+    // More networks than the table holds, heard again and again: each counts
+    // once, however often the table lets go of it.
+    bssid[4] = 2;
+    for (int round = 0; round < 5; ++round) {
+        for (int i = 0; i < 100; ++i) {
+            bssid[5] = static_cast<uint8_t>(i);
+            feed(full, beacon_frame(bssid, "m" + std::to_string(i), 1), 1, 10000 + round * 1000 + i);
+        }
+        CHECK(full.networks() == 100);
+    }
+    // Past what it remembers the count stops, rather than growing without end.
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < 250; ++i) {
+            bssid[5] = static_cast<uint8_t>(i);
+            feed(full, beacon_frame(bssid, "m" + std::to_string(i), 1), 1, 20000 + round * 1000 + i);
+        }
+    }
+    CHECK(full.networks() >= 128 && full.networks() <= 192);
+    full.reset();
+    CHECK(full.networks() == 0);
 }
 
 uint32_t read_u32le(const uint8_t *p)
@@ -4106,9 +4436,29 @@ void test_encounters()
     CHECK(big.find(soc::PeerKind::Pip, 0x999999) != nullptr);  // the newcomer is in
     CHECK(big.find(soc::PeerKind::Pip, 0x100000) == nullptr);  // the oldest was evicted
 
+    // Without a clock (now = 0) a full journal of dated Pips has no room: the
+    // newcomer isn't stored, and isn't "met" again at each sighting.
+    CHECK(!big.note(soc::PeerKind::Pip, 0x777777, "", -60, 0));
+    CHECK(!big.note(soc::PeerKind::Pip, 0x777777, "", -60, 0));
+    CHECK(big.size() == soc::Encounters::kMax && big.find(soc::PeerKind::Pip, 0x777777) == nullptr);
+
     // Unusable input leaves a well-defined (empty) result.
     soc::Encounters junk;
     CHECK(!junk.from_json("not json"));
+
+    // Six new Pips an hour may say hello; the seventh waits for the first's hour.
+    soc::HelloLimit limit;
+    for (int i = 0; i < soc::HelloLimit::kPerHour; ++i) {
+        CHECK(limit.allow(5 + 10 * i));  // Pip has only just started
+    }
+    CHECK(!limit.allow(56) && !limit.allow(3604));
+    CHECK(limit.allow(3605) && !limit.allow(3606));
+    CHECK(limit.allow(3615));
+    int let_in = 0;
+    for (int64_t now = 100000; now < 100000 + 24 * 3600; now += 5) {
+        let_in += limit.allow(now) ? 1 : 0;
+    }
+    CHECK(let_in == 24 * soc::HelloLimit::kPerHour);  // a day of someone trying
 }
 
 // The Nearby tool: opening it, the discoverability toggle, a look-around
@@ -4233,6 +4583,7 @@ void test_target_ids()
         one("kTargetPip", "home", ui::kTargetPip),
         one("kTargetPrimary", "home", ui::kTargetPrimary),
         one("kTargetSecondary", "home", ui::kTargetSecondary),
+        one("kTargetContinue", "home", ui::kTargetContinue),
         one("kTargetBack", "chrome", ui::kTargetBack),
         one("kTargetStatusPill", "chrome", ui::kTargetStatusPill),
         span("kTargetTabBase", "chrome", ui::kTargetTabBase, ui::kTabCount),
@@ -4276,6 +4627,12 @@ void test_target_ids()
         one("kTargetPhoneBack", "settings", ui::kTargetPhoneBack),
         one("kTargetAboutPage", "settings", ui::kTargetAboutPage),
         one("kTargetAboutBack", "settings", ui::kTargetAboutBack),
+        one("kTargetSoundPage", "settings", ui::kTargetSoundPage),
+        one("kTargetSound", "settings", ui::kTargetSound),
+        span("kTargetSleepAfter", "settings", ui::kTargetSleepAfter,
+             static_cast<int>(std::size(pip::state::kSleepMinutes))),
+        one("kTargetSoundBack", "settings", ui::kTargetSoundBack),
+        one("kTargetWelcomeAgain", "settings", ui::kTargetWelcomeAgain),
         // Notes: rows of a list or a note's lines, at most 14 on 800 px; 500-519 reserved
         span("kTargetNotesRowBase", "notes", ui::kTargetNotesRowBase, 20),
         one("kTargetNotesUp", "notes", ui::kTargetNotesUp),
@@ -4286,6 +4643,7 @@ void test_target_ids()
         one("kTargetNotesClearYes", "notes", ui::kTargetNotesClearYes),
         one("kTargetNotesClearNo", "notes", ui::kTargetNotesClearNo),
         one("kTargetNotesVoice", "notes", ui::kTargetNotesVoice),
+        one("kTargetNotesPin", "notes", ui::kTargetNotesPin),
         // Environment
         one("kTargetEnvRefresh", "environment", ui::kTargetEnvRefresh),
         one("kTargetEnvPlace", "environment", ui::kTargetEnvPlace),
@@ -4394,6 +4752,14 @@ void test_target_ids()
         one("kTargetNearbyReset", "nearby", ui::kTargetNearbyReset),
         one("kTargetNearbyResetYes", "nearby", ui::kTargetNearbyResetYes),
         one("kTargetNearbyResetNo", "nearby", ui::kTargetNearbyResetNo),
+        // The welcome
+        one("kTargetWelcomeNext", "welcome", ui::kTargetWelcomeNext),
+        one("kTargetWelcomeSkip", "welcome", ui::kTargetWelcomeSkip),
+        one("kTargetWelcomeUpright", "welcome", ui::kTargetWelcomeUpright),
+        one("kTargetWelcomeSideways", "welcome", ui::kTargetWelcomeSideways),
+        one("kTargetWelcomeTurn", "welcome", ui::kTargetWelcomeTurn),
+        one("kTargetWelcomeWifi", "welcome", ui::kTargetWelcomeWifi),
+        span("kTargetWelcomeName", "welcome", ui::kTargetWelcomeName, ui::kWelcomeNameCount),
     };
     // The blocks the shell hands to a screen whole.
     const Range blocks[] = {
@@ -4661,6 +5027,383 @@ void test_shell_ok_home()
     both.kind = Kind::ButtonsBoth;
     shell.handle(both, 1300);
     CHECK(shell.take_sleep_request() && reader.on_page());
+}
+
+// --- The useful sleep screen (plan §4.5): the pin, the date and the forecast ---------
+
+void test_notes_pin()
+{
+    notes::Edit edit;
+    CHECK(notes::parse_edit("{\"op\":\"pin\",\"entry\":3}", edit) && edit.op == notes::Op::Pin && edit.entry == 3);
+    CHECK(notes::parse_edit("{\"op\":\"unpin\",\"entry\":3}", edit) && edit.op == notes::Op::Unpin);
+    CHECK(!notes::parse_edit("{\"op\":\"pin\"}", edit));  // no entry
+
+    notes::Book book;
+    uint32_t first = 0;
+    uint32_t second = 0;
+    notes::apply(book, make_edit(notes::Op::AddList, 0, 0, nullptr, -1, "Shopping"), 100, &first);
+    notes::apply(book, make_edit(notes::Op::AddNote, 0, 0, "Water the plants.", -1, "Home"), 100, &second);
+    CHECK(book.pinned == 0 && notes::to_json(book).find("pinned") == std::string::npos);  // as before the feature
+
+    // One at a time; the entry itself isn't changed, but the book is.
+    const uint32_t seq = book.seq;
+    CHECK(notes::apply(book, make_edit(notes::Op::Pin, first), 200));
+    CHECK(book.pinned == first && book.seq == seq + 1 && notes::find(book, first)->updated_at == 100);
+    CHECK(!notes::apply(book, make_edit(notes::Op::Pin, first), 201));     // already
+    CHECK(!notes::apply(book, make_edit(notes::Op::Unpin, second), 201));  // not the pinned one
+    CHECK(!notes::apply(book, make_edit(notes::Op::Pin, 99), 201));        // no such entry
+    CHECK(book.pinned == first && book.seq == seq + 1);
+    CHECK(notes::apply(book, make_edit(notes::Op::Pin, second), 202) && book.pinned == second);
+
+    notes::Book read;
+    CHECK(notes::from_json(notes::to_json(book), read) && read.pinned == second);
+    // A pin on an entry that isn't there is dropped, not the book with it.
+    std::string json = notes::to_json(book);
+    const std::string field = "\"pinned\":" + std::to_string(second);
+    CHECK(json.find(field) != std::string::npos);
+    json.replace(json.find(field), field.size(), "\"pinned\":77");
+    CHECK(notes::from_json(json, read) && read.pinned == 0 && read.entries.size() == 2);
+
+    CHECK(notes::apply(book, make_edit(notes::Op::RemoveEntry, first), 203) && book.pinned == second);
+    CHECK(notes::apply(book, make_edit(notes::Op::RemoveEntry, second), 204) && book.pinned == 0);
+}
+
+pip::env::Weather three_days(int year, int month, int day)
+{
+    pip::env::Weather weather;
+    weather.valid = true;
+    weather.day_count = 3;
+    weather.days[0] = {year, month, day, 2, 50.4f, 38.6f, 10};
+    weather.days[1] = {year, month, day + 1, 61, 45.2f, 35.4f, 70};
+    weather.days[2] = {year, month, day + 2, 3, -0.4f, -12.6f, 29};
+    return weather;
+}
+
+void test_glance()
+{
+    namespace ui = pip::ui;
+    namespace st = pip::state;
+    st::Zone zone;
+    CHECK(st::parse_zone("EST5EDT,M3.2.0,M11.1.0", zone) || st::parse_zone("STD+5DST+4,M3.2.0/2,M11.1.0/2", zone));
+    const auto utc = [](int y, int mo, int d, int h, int mi) { return st::to_epoch({y, mo, d, h, mi, 0}); };
+    const pip::env::Weather weather = three_days(2026, 12, 22);
+    ui::Glance g;
+
+    // Nothing known and nothing pinned: nothing to show, and no wake for it.
+    ui::fill_glance(g, false, utc(2026, 12, 22, 20, 0), zone, weather, nullptr, true, false);
+    CHECK(!ui::glance_shown(g) && g.shown_date == 0 && g.portrait == 1 && g.turned == 0);
+    CHECK(!ui::glance_due(g, utc(2026, 12, 25, 0, 0)));
+    CHECK(ui::glance_day(g, 20261222) == nullptr && ui::glance_day(g, 0) == nullptr);
+
+    // 3 pm in New York on a Tuesday. The day turns at 05:00 UTC, not at 00:00.
+    ui::fill_glance(g, true, utc(2026, 12, 22, 20, 0), zone, weather, nullptr, false, true);
+    CHECK(ui::glance_shown(g) && g.shown_date == 20261222 && g.portrait == 0 && g.turned == 1);
+    CHECK(!ui::glance_due(g, utc(2026, 12, 23, 0, 0)) && !ui::glance_due(g, utc(2026, 12, 23, 4, 59)));
+    CHECK(ui::glance_due(g, utc(2026, 12, 23, 5, 0)));
+    CHECK(std::strcmp(ui::glance_weekday(20261222), "Tuesday") == 0);
+    CHECK(std::strcmp(ui::glance_weekday(20261101), "Sunday") == 0);
+    CHECK(std::strcmp(ui::glance_weekday(20280229), "Tuesday") == 0);
+    char text[64];
+    ui::glance_month_day(20261222, text, sizeof(text));
+    CHECK(std::strcmp(text, "December 22") == 0);
+
+    // Each day's own forecast, rain once it's likely, then none past the last.
+    ui::glance_forecast(*ui::glance_day(g, 20261222), text, sizeof(text));
+    CHECK(std::strcmp(text, "Partly cloudy, 50° / 39°") == 0);
+    ui::glance_forecast(*ui::glance_day(g, 20261223), text, sizeof(text));
+    CHECK(std::strcmp(text, "70% rain, 45° / 35°") == 0);
+    ui::glance_forecast(*ui::glance_day(g, 20261224), text, sizeof(text));
+    CHECK(std::strstr(text, "0° / -13°") != nullptr && std::strstr(text, "-0°") == nullptr);
+    CHECK(ui::glance_day(g, 20261225) == nullptr && ui::glance_day(g, 20261221) == nullptr);
+
+    // Across the change from daylight saving time (November 1, 2026): midnight
+    // is 04:00 UTC before it and 05:00 after.
+    ui::fill_glance(g, true, utc(2026, 10, 31, 20, 0), zone, {}, nullptr, true, false);
+    CHECK(g.shown_date == 20261031 && ui::glance_due(g, utc(2026, 11, 1, 4, 0)) &&
+          !ui::glance_due(g, utc(2026, 11, 1, 3, 59)));
+    g.shown_date = 20261101;
+    CHECK(!ui::glance_due(g, utc(2026, 11, 2, 4, 59)) && ui::glance_due(g, utc(2026, 11, 2, 5, 0)));
+
+    // "Asleep since": as drawn the same day, with the weekday after midnight,
+    // then the date once that would be ambiguous.
+    ui::fill_glance(g, true, utc(2026, 12, 23, 2, 14), zone, weather, nullptr, true, false);  // 9:14 pm on the 22nd
+    const int64_t slept = utc(2026, 12, 23, 2, 14);
+    const auto since = [&](int64_t now) {
+        ui::glance_since(g, slept, now, "9:14 pm", text, sizeof(text));
+        return std::string(text);
+    };
+    CHECK(since(slept + 60) == "9:14 pm" && since(utc(2026, 12, 23, 5, 0)) == "Tue 9:14 pm");
+    CHECK(since(utc(2026, 12, 28, 12, 0)) == "Tue 9:14 pm" && since(utc(2026, 12, 29, 12, 0)) == "Dec 22");
+    ui::glance_since(g, slept, utc(2026, 12, 29, 12, 0), "", text, sizeof(text));
+    CHECK(text[0] == '\0');  // unknown stays unknown
+
+    // The pin: open items only, in order; without a date too.
+    notes::Book book = sample_book();
+    uint32_t shopping = 0;
+    uint32_t plain = 0;
+    for (const notes::Entry &entry : book.entries) {
+        (entry.title == "Shopping" ? shopping : plain) = entry.id;
+    }
+    notes::apply(book, make_edit(notes::Op::Pin, shopping), 5);
+    ui::fill_glance(g, false, 0, zone, weather, &book, true, false);
+    CHECK(ui::glance_shown(g) && g.pin == static_cast<uint8_t>(ui::GlancePin::List));
+    CHECK(g.open == 5 && g.total == 7 && std::strcmp(g.title, "Shopping") == 0);
+    CHECK(std::strcmp(g.text, "Milk\nRice\nCoffee beans, medium roast\nLemons\nBin bags") == 0);
+    notes::apply(book, make_edit(notes::Op::Unpin, shopping), 6);
+    ui::fill_glance(g, false, 0, zone, weather, &book, true, false);
+    CHECK(!ui::glance_shown(g) && g.title[0] == '\0');
+
+    // More than fits: whole items only, valid UTF-8, and the true count kept.
+    uint32_t big = 0;
+    notes::apply(book, make_edit(notes::Op::AddList, 0, 0, nullptr, -1, "Much"), 7, &big);
+    std::string items;
+    for (int i = 0; i < 60; ++i) {
+        items += (i > 0 ? "\n" : "") + std::to_string(i) + " ééééééééééééééééééééééééééééééééééééééééé";
+    }
+    notes::apply(book, make_edit(notes::Op::AddItems, big, 0, items.c_str()), 8);
+    notes::apply(book, make_edit(notes::Op::Pin, big), 9);
+    ui::fill_glance(g, true, utc(2026, 12, 22, 20, 0), zone, weather, &book, true, false);
+    CHECK(g.open == 60 && std::strlen(g.text) < sizeof(g.text) && std::strlen(g.text) > 400);
+    std::string line;
+    int whole_lines = 0;
+    for (const char *c = g.text;; ++c) {
+        if (*c == '\n' || *c == '\0') {
+            // Its number, whole two-byte letters, then the ellipsis.
+            const size_t letters = line.find(' ') + 1;
+            CHECK(line.size() > 3 && line.compare(line.size() - 3, 3, "…") == 0);
+            CHECK((line.size() - 3 - letters) % 2 == 0);
+            ++whole_lines;
+            line.clear();
+            if (*c == '\0') {
+                break;
+            }
+        } else {
+            line += *c;
+        }
+    }
+    CHECK(whole_lines >= 9);  // at least what the sleep screen has rows for in landscape
+
+    // A note's body, cut the same way.
+    uint32_t note = 0;
+    notes::apply(book, make_edit(notes::Op::AddNote, 0, 0, std::string(2000, 'n').c_str(), -1, "Long"), 10, &note);
+    notes::apply(book, make_edit(notes::Op::Pin, note), 11);
+    ui::fill_glance(g, true, utc(2026, 12, 22, 20, 0), zone, weather, &book, true, false);
+    CHECK(g.pin == static_cast<uint8_t>(ui::GlancePin::Note) && std::strlen(g.text) == sizeof(g.text) - 1);
+}
+
+// The Pin button in a list and a note, both ways up; and that pinning, here
+// or on the phone page, puts the sleep screen back to Pip's own.
+void test_shell_pin()
+{
+    namespace ui = pip::ui;
+    namespace st = pip::state;
+    using pip::gfx::Turn;
+    Frame f;
+    for (const bool portrait : {false, true}) {
+        const Turn turn = portrait ? Turn::PortraitClockwise : Turn::Landscape;
+        st::PetState pet;
+        pip::pet::Engine engine(pet);
+        pip::focus::Timer timer;
+        ui::Shell shell(engine, timer);
+        shell.set_wall_clock(1793974340, true);
+        st::ScreenPrefs prefs;
+        prefs.portrait = portrait;
+        prefs.sleep = st::SleepShow::Picture;
+        prefs.picture = "Cat.p2b";
+        shell.set_screen(prefs);
+        shell.take_screen_changed();
+        notes::Book book = sample_book();
+        uint32_t long_note = 0;
+        std::string body;
+        for (int i = 0; i < 80; ++i) {
+            body += "Line " + std::to_string(i) + "\n";
+        }
+        notes::apply(book, make_edit(notes::Op::AddNote, 0, 0, body.c_str(), -1, "A title too long for the header by far"), 9,
+                     &long_note);
+        shell.attach_notes(book);
+        std::string problem;
+        const auto press = [&](int id, uint32_t at) {
+            shell.render(f.canvas);
+            CHECK(shell.targets().index_of(id) >= 0);
+            shell.handle(tap_target(shell, id, turn), at);
+        };
+        const auto fits = [&](const char *what) {
+            shell.render(f.canvas);
+            const bool ok = targets_fit(shell.targets(), f.canvas, &problem) && is_mono(f.canvas);
+            CHECK(ok);
+            if (!ok) {
+                std::printf("  %s, %s: %s\n", portrait ? "portrait" : "landscape", what, problem.c_str());
+            }
+        };
+        press(ui::kTargetTabBase + 1, 100);
+        press(ui::kTargetToolBase + ui::kToolNotes, 200);
+        shell.render(f.canvas);
+        CHECK(shell.targets().index_of(ui::kTargetNotesPin) < 0);  // only inside an entry
+        press(ui::kTargetNotesRowBase + 0, 300);                   // the newest: the long note
+        fits("a note");
+        press(ui::kTargetNotesPin, 400);
+        CHECK(book.pinned == long_note && shell.take_notes_changed());
+        CHECK(shell.screen().sleep == st::SleepShow::Pip && shell.screen().picture == "Cat.p2b");
+        CHECK(shell.take_screen_changed());
+        fits("a pinned note");
+        CHECK(std::strcmp(shell.status().job, "Shown asleep") == 0);
+        CHECK(shell.ms_until_next_tick(400) <= ui::Shell::kNoticeMs);
+        shell.tick(400 + ui::Shell::kNoticeMs);
+        shell.render(f.canvas);
+        CHECK(shell.status().job == nullptr || std::strcmp(shell.status().job, "Shown asleep") != 0);
+
+        // Unpinning leaves the sleep choice alone, and says nothing.
+        press(ui::kTargetNotesPin, 5000);
+        CHECK(book.pinned == 0 && shell.take_notes_changed() && !shell.take_screen_changed());
+        fits("unpinned again");
+        CHECK(shell.status().job == nullptr || std::strcmp(shell.status().job, "Shown asleep") != 0);
+
+        // The list, with ticked items: no Pin while it asks about clearing.
+        shell.handle(hold(Button::Up), 5100);
+        press(ui::kTargetNotesRowBase + 1, 5200);
+        fits("a list");
+        press(ui::kTargetNotesPin, 5300);
+        CHECK(notes::find(book, book.pinned) != nullptr && notes::find(book, book.pinned)->title == "Shopping");
+        fits("a pinned list");
+        press(ui::kTargetNotesClear, 5400);
+        fits("asking to clear");
+        press(ui::kTargetNotesClearNo, 5500);
+        shell.handle(hold(Button::Up), 5600);
+        fits("the index");
+
+        // From the phone: a new pin switches a picture back to Pip; the same
+        // pin again (any other edit) doesn't undo the user's choice.
+        prefs = shell.screen();
+        prefs.sleep = st::SleepShow::PictureWithPip;
+        shell.set_screen(prefs);
+        shell.take_screen_changed();
+        notes::apply(book, make_edit(notes::Op::Rename, long_note, 0, nullptr, -1, "Renamed"), 10);
+        shell.notes_updated();
+        CHECK(shell.screen().sleep == st::SleepShow::PictureWithPip && !shell.take_screen_changed());
+        notes::apply(book, make_edit(notes::Op::Pin, long_note), 11);
+        shell.notes_updated();
+        CHECK(shell.screen().sleep == st::SleepShow::Pip && shell.take_screen_changed());
+
+        // A pin already there at boot changes nothing.
+        ui::Shell again(engine, timer);
+        again.set_screen(prefs);
+        again.take_screen_changed();
+        again.attach_notes(book);
+        again.notes_updated();
+        CHECK(again.screen().sleep == st::SleepShow::PictureWithPip && !again.take_screen_changed());
+    }
+}
+
+void test_glance_sleep_screen()
+{
+    namespace ui = pip::ui;
+    namespace st = pip::state;
+    namespace fonts = pip::gfx::fonts;
+    Frame f;
+    Frame plain;
+    st::PetState pet;
+    pip::pet::Engine engine(pet);
+    pip::focus::Timer timer;
+    ui::Shell shell(engine, timer);
+    notes::Book book = sample_book();
+    shell.attach_notes(book);
+    shell.set_battery(82);
+    const auto same = [&] { return std::memcmp(f.canvas.data(), plain.canvas.data(), pip::gfx::kGrayFrameBytes) == 0; };
+
+    // The clock or the time zone unknown: the plain screen, and no date kept.
+    shell.render_sleep(plain.canvas, 0);
+    CHECK(shell.asleep_glance().shown_date == 0 && is_sleep_picture(plain.canvas));
+    const int64_t now = st::to_epoch({2026, 12, 23, 18, 0, 0});  // a Wednesday
+    shell.set_wall_clock(now, true);
+    shell.render_sleep(f.canvas, 0);
+    CHECK(shell.asleep_glance().shown_date == 0);
+    ui::NetView net;
+    net.revision = 1;
+    std::snprintf(net.zone_rule, sizeof(net.zone_rule), "STD+5DST+4,M3.2.0/2,M11.1.0/2");
+    shell.set_net(net);
+    shell.render_sleep(f.canvas, 0);
+    CHECK(shell.asleep_glance().shown_date == 20261223 && is_sleep_picture(f.canvas) && !same());
+    shell.set_weather(three_days(2026, 12, 23));
+    shell.render_sleep(plain.canvas, 0);
+    CHECK(!same());  // the forecast
+
+    // A picture, a cover, a session or a flat battery goes first: nothing kept
+    // for a new day's wake then.
+    st::ScreenPrefs prefs;
+    prefs.sleep = st::SleepShow::Book;
+    shell.set_screen(prefs);
+    ui::BookSleep cover;
+    cover.title = "A book";
+    shell.set_sleep_book(&cover);
+    shell.render_sleep(f.canvas, 0);
+    CHECK(shell.asleep_glance().shown_date == 0);
+    shell.set_sleep_book(nullptr);
+    prefs.sleep = st::SleepShow::Pip;
+    shell.set_screen(prefs);
+    shell.set_power(st::BatteryLevel::Critical, 0);
+    shell.render_sleep(f.canvas, 0);
+    CHECK(shell.asleep_glance().shown_date == 0);
+    shell.set_power(st::BatteryLevel::Ok, 0);
+
+    // Every weekday, both ways up, with and without a pin: grays only in the
+    // art, and nothing cut off at the right edge.
+    uint32_t shopping = 0;
+    for (const notes::Entry &entry : book.entries) {
+        shopping = entry.title == "Shopping" ? entry.id : shopping;
+    }
+    for (const bool pinned : {false, true}) {
+        if (pinned) {
+            notes::apply(book, make_edit(notes::Op::Pin, shopping), 1);
+        }
+        for (const bool portrait : {false, true}) {
+            for (int day = 0; day < 7; ++day) {
+                ui::Glance glance;
+                st::Zone utc;
+                const int64_t at = now + day * 86400;
+                ui::fill_glance(glance, true, at, utc, three_days(2026, 12, 23), &book, portrait, false);
+                glance.days[1].code = 96;  // "Thunderstorm, hail": the longest there is, at its widest
+                glance.days[1].rain = 0;
+                glance.days[1].high = glance.days[1].low = -10;
+                ui::SleepView view;
+                view.glance = &glance;
+                view.now = at;
+                view.since = "Wed 12:00 pm";
+                view.battery_percent = 100;
+                f.canvas.set_shape(portrait ? 480 : 800, portrait ? 800 : 480);
+                ui::draw_sleep_screen(f.canvas, view);
+                bool edge = true;
+                for (int y = 0; y < f.canvas.height(); ++y) {
+                    for (int x = f.canvas.width() - 6; x < f.canvas.width(); ++x) {
+                        edge = edge && f.canvas.pixel(x, y) == Gray::White;
+                    }
+                }
+                CHECK(edge);
+                CHECK(portrait || is_sleep_picture(f.canvas));
+            }
+        }
+    }
+    f.canvas.set_shape(800, 480);
+    // The forecast's credit whole in the narrowest column it's drawn in.
+    CHECK(pip::gfx::text_width(fonts::ui_sans_20, "Open-Meteo.com, CC BY 4.0") <= 348);
+    CHECK(pip::gfx::text_width(fonts::ui_sans_20, "Weather: Open-Meteo.com, CC BY 4.0") <= 416);
+
+    // Drawn again from the kept copy alone, as a timer wake does: the same
+    // frame on the same day, another on the next.
+    shell.render_sleep(f.canvas, 0);
+    const ui::Glance kept = shell.asleep_glance();
+    CHECK(kept.pin == static_cast<uint8_t>(ui::GlancePin::List));
+    ui::SleepView view;
+    view.glance = &kept;
+    view.since = shell.asleep_since();
+    view.battery_percent = 82;
+    view.outfit = shell.asleep_outfit();
+    view.now = now;
+    ui::draw_sleep_screen(plain.canvas, view);
+    CHECK(same());
+    view.now = now + 86400;
+    CHECK(ui::glance_due(kept, view.now));
+    ui::draw_sleep_screen(plain.canvas, view);
+    CHECK(!same());
 }
 
 void test_shell_outfits()
@@ -4944,11 +5687,11 @@ void test_shell_power()
     shell.radio_refused(10000);
     shell.render(f.canvas);
     CHECK(job() == "Charge me first");
-    CHECK(shell.ms_until_next_tick(10000) <= ui::Shell::kRefusedMs);
-    shell.tick(10000 + ui::Shell::kRefusedMs - 1);
+    CHECK(shell.ms_until_next_tick(10000) <= ui::Shell::kNoticeMs);
+    shell.tick(10000 + ui::Shell::kNoticeMs - 1);
     shell.render(f.canvas);
     CHECK(job() == "Charge me first");  // not quite yet
-    CHECK(shell.tick(10000 + ui::Shell::kRefusedMs));  // redraws to take it away
+    CHECK(shell.tick(10000 + ui::Shell::kNoticeMs));  // redraws to take it away
     shell.render(f.canvas);
     CHECK(job() == "Low battery");
 
@@ -5235,6 +5978,9 @@ void test_shell_listen()
         heard.networks_on[c] = static_cast<uint16_t>(c % 4);
     }
     heard.notable_count = 3;
+    heard.notable[0].key = 71;
+    heard.notable[1].key = 72;
+    heard.notable[2].key = 73;
     std::snprintf(heard.notable[0].ssid, sizeof(heard.notable[0].ssid), "Willow Lane");
     heard.notable[0].channel = 6;
     heard.notable[0].deauth = 40;
@@ -5290,7 +6036,7 @@ void test_shell_listen()
         CHECK(shell.targets().index_of(ui::kTargetWifiCaptureNet) >= 0);  // a notable row captures one network
         // Capture asks to start with the chip's filter (all or management).
         press(ui::kTargetWifiCapture, turn, 505);
-        CHECK(shell.take_net_request() == Request::StartCapture && shell.capture_index() == -1);
+        CHECK(shell.take_net_request() == Request::StartCapture && shell.capture_key() == 0);
         const net::CaptureFilter before = shell.capture_filter();
         CHECK(before == net::CaptureFilter::All || before == net::CaptureFilter::Management);
         // The filter chip toggles between all and management.
@@ -5300,10 +6046,39 @@ void test_shell_listen()
         CHECK(shell.capture_filter() != before);
         CHECK(shell.capture_filter() == net::CaptureFilter::All ||
               shell.capture_filter() == net::CaptureFilter::Management);
-        // Tapping a notable network captures just that one (by its row, not an address).
+        // Tapping a notable network captures just that one (by its key, not an address).
         press(ui::kTargetWifiCaptureNet + 0, turn, 530);
         CHECK(shell.take_net_request() == Request::StartCapture);
-        CHECK(shell.capture_filter() == net::CaptureFilter::OneNetwork && shell.capture_index() == 0);
+        CHECK(shell.capture_filter() == net::CaptureFilter::OneNetwork && shell.capture_key() == 71);
+        // The list re-sorts each second, but the screen may show the old order
+        // for up to ten: a tap means the network that was drawn there.
+        shell.render(f.canvas);
+        net::Listening resorted = heard;
+        resorted.revision += 1;
+        std::swap(resorted.notable[0], resorted.notable[1]);
+        shell.set_listening(resorted, 531);  // no news, so no redraw yet
+        shell.handle(tap_target(shell, ui::kTargetWifiCaptureNet + 0, turn), 532);
+        CHECK(shell.take_net_request() == Request::StartCapture && shell.capture_key() == 71);
+        shell.render(f.canvas);
+        shell.handle(tap_target(shell, ui::kTargetWifiCaptureNet + 0, turn), 533);
+        CHECK(shell.take_net_request() == Request::StartCapture && shell.capture_key() == 72);
+        heard.revision = resorted.revision;
+        // A capture that didn't start, or ended by itself, is news, and says why.
+        for (const net::CaptureFailure failure : {net::CaptureFailure::Card, net::CaptureFailure::Memory,
+                                                  net::CaptureFailure::Network, net::CaptureFailure::Full}) {
+            shell.render(f.canvas);
+            const std::vector<uint8_t> before_failure(f.canvas.data(), f.canvas.data() + pip::gfx::kGrayFrameBytes);
+            heard.revision += 1;
+            heard.capture_failure = failure;
+            shell.set_listening(heard, 534);
+            CHECK(shell.pending_hint() != ui::RefreshHint::None);
+            fits(portrait ? "portrait, no capture" : "no capture", turn);
+            CHECK(shell.targets().index_of(ui::kTargetWifiCapture) >= 0);  // to try again
+            CHECK(std::memcmp(before_failure.data(), f.canvas.data(), before_failure.size()) != 0);
+        }
+        heard.revision += 1;
+        heard.capture_failure = net::CaptureFailure::None;
+        shell.set_listening(heard, 535);
         // While capturing: the filter chip and per-network rows give way, and
         // Capture stops it.
         net::Listening caphear = heard;
@@ -5706,6 +6481,12 @@ void test_images_tool()
     shell.render(f.canvas);
     CHECK(targets_fit(shell.targets(), f.canvas, &problem));
     // The phone page opening (its address arriving) redraws the list.
+    // It says it's joining at once, before the network service answers.
+    CHECK(shell.targets().index_of(ui::kTargetImagesPhoneStop) < 0);
+    shell.handle(tap_target(shell, ui::kTargetImagesPhone, Turn::Landscape), 850);
+    CHECK(shell.take_net_request() == ui::Shell::NetRequest::OpenPortal);
+    shell.render(f.canvas);
+    CHECK(targets_fit(shell.targets(), f.canvas, &problem) && shell.targets().index_of(ui::kTargetImagesPhoneStop) >= 0);
     ui::NetView net;
     net.revision = 1;
     net.activity = ui::NetActivity::Portal;
@@ -6097,19 +6878,41 @@ void test_history()
     CHECK(env::record(history, base + 6 * 1800, reading(19.0f, 50)));
     for (int i = 1; i < 6; ++i) {
         CHECK(!env::reading_at(history, env::slot_of(base) + i, out));
-        CHECK(env::wants_reading(history, base + i * 1800));  // a late reading may still fill one
     }
+
+    // The clock put back two hours: what's dated after now goes, the rest stays.
+    CHECK(env::wants_reading(history, base + 2 * 1800));
     CHECK(env::record(history, base + 2 * 1800, reading(20.0f, 48)));
+    CHECK(history.newest == env::slot_of(base) + 2 && !env::wants_reading(history, base + 2 * 1800));
     CHECK(env::reading_at(history, env::slot_of(base) + 2, out) && std::fabs(out.celsius - 20.0f) < 0.001f);
     CHECK(env::reading_at(history, env::slot_of(base), out));
+    CHECK(env::record(history, base + 6 * 1800, reading(19.0f, 50)));
+    CHECK(!env::reading_at(history, env::slot_of(base) + 5, out));
+    // Back by seconds, into a half hour that has its reading: this one counts.
+    CHECK(env::record(history, base + 7 * 1800, reading(19.5f, 50)));
+    CHECK(env::record(history, base + 6 * 1800, reading(19.2f, 50)));
+    CHECK(env::reading_at(history, env::slot_of(base) + 6, out) && std::fabs(out.celsius - 19.2f) < 0.001f);
+    CHECK(!env::reading_at(history, env::slot_of(base) + 7, out));
 
     // A day later the old readings have rolled out of the window.
     CHECK(env::record(history, base + 48 * 1800, reading(-5.5f, 0)));
     CHECK(!env::reading_at(history, env::slot_of(base), out));
     CHECK(env::reading_at(history, env::slot_of(base) + 2, out));
     CHECK(env::reading_at(history, env::slot_of(base) + 48, out) && std::fabs(out.celsius + 5.5f) < 0.001f);
-    CHECK(!env::record(history, base, reading(20, 50)));  // older than the window
-    CHECK(!env::wants_reading(history, base));
+
+    // A clock a week ahead, put right: the history goes on from now, with
+    // nothing left of the wrong week (it once stopped until that week was over).
+    env::History ahead = history;
+    CHECK(env::record(ahead, base + 7 * 48 * 1800, reading(25, 50)));
+    CHECK(env::wants_reading(ahead, base + 49 * 1800));
+    CHECK(env::record(ahead, base + 49 * 1800, reading(21.0f, 50)));
+    CHECK(ahead.newest == env::slot_of(base) + 49 && !env::wants_reading(ahead, base + 49 * 1800));
+    int of_the_day = 0;
+    for (int64_t s = ahead.newest - H::kSlots + 1; s <= ahead.newest; ++s) {
+        of_the_day += env::reading_at(ahead, s, out) ? 1 : 0;
+    }
+    CHECK(of_the_day == 1);
+    CHECK(env::record(ahead, base + 50 * 1800, reading(21.5f, 50)));
 
     // A jump of more than a day clears everything before it.
     CHECK(env::record(history, base + 200 * 1800, reading(22, 40)));
@@ -6887,6 +7690,590 @@ void test_journal_store()
     CHECK(st::load_newest({"", "{}"}, back) == -1);
 }
 
+// The everyday screens (2026-12-22): Companion's clock and Continue reading,
+// what the Tools tiles say, the Journal's upright rows and the Wi-Fi tool's
+// scan line beside its button.
+// Pip's name, as typed on a phone (plan §3.17).
+void test_pet_name()
+{
+    namespace st = pip::state;
+    CHECK(st::clean_name("  Mochi ") == "Mochi");
+    CHECK(st::clean_name("Sir   Beep\tBoop\n") == "Sir Beep Boop");
+    CHECK(st::clean_name("Zo\xC3\xAB") == "Zo\xC3\xAB");
+    CHECK(st::clean_name("a\x01""b\x7F""c\xC2\x85""d") == "abcd");  // controls, C1 too
+    CHECK(st::clean_name("x\xFF\xC3y\xE2\x82") == "xy");             // stray and cut-off bytes
+    CHECK(st::clean_name("\xED\xA0\x80\xF4\x90\x80\x80\xE0\x80\x80").empty());  // a surrogate, too high, overlong
+    CHECK(st::clean_name(" \n ").empty() && st::clean_name("").empty());
+    CHECK(st::clean_name("Bartholomew the Great") == "Bartholomew the");  // 16 characters, no space left at the end
+    CHECK(st::clean_name("ABCDEFGHIJKLMNOPQ") == "ABCDEFGHIJKLMNOP");
+    std::string wide;  // three-byte letters: the 32 bytes run out first, between letters
+    for (int i = 0; i < 16; ++i) {
+        wide += "\xE2\x82\xAC";
+    }
+    CHECK(st::clean_name(wide).size() == 30);
+    CHECK(st::can_draw_name("Mochi") && st::can_draw_name("Zo\xC3\xAB") && st::can_draw_name("O\xE2\x80\x99Pip"));
+    // A backup edited by hand: a name Pip can't draw becomes Pip, and the rest loads.
+    for (const auto &[typed, name] : std::vector<std::pair<std::string, std::string>>{
+             {"Mochi", "Mochi"}, {"\xC5\x81ukasz", "Pip"}, {" Mo  chi ", "Mo chi"}, {"\xF0\x9F\x90\xB8", "Pip"}}) {
+        st::PetState edited;
+        edited.name = typed;
+        edited.boots = 41;
+        st::PetState loaded;
+        CHECK(st::from_json(st::to_json(edited), loaded) && loaded.name == name && loaded.boots == 41);
+    }
+    CHECK(!st::can_draw_name("\xC5\x81ukasz") && !st::can_draw_name("\xF0\x9F\x90\xB8") && !st::can_draw_name("\n"));
+    // What it lets through, every screen font has.
+    for (uint32_t code = 0x20; code < 0x100; ++code) {
+        if (code >= 0x7F && code < 0xA0) {
+            continue;
+        }
+        const pip::gfx::Glyph *glyph = pip::gfx::find_glyph(pip::gfx::fonts::ui_sans_bold_40, code);
+        CHECK(glyph != nullptr && glyph->codepoint == code);
+    }
+    for (const uint32_t code : {0x2018u, 0x2019u, 0x2013u}) {
+        CHECK(pip::gfx::find_glyph(pip::gfx::fonts::ui_sans_20, code)->codepoint == code);
+    }
+
+    st::PetState pet;
+    pip::pet::Engine engine(pet);
+    engine.wake(0, 7);
+    engine.take_changed();
+    CHECK(!engine.rename("Pip") && !engine.rename("  ") && !engine.rename("\xF0\x9F\x90\xB8") && !engine.take_changed());
+    CHECK(engine.rename(" Bean ") && pet.name == "Bean" && engine.take_changed());
+    CHECK(std::string(engine.line()) == "Nice to meet you! I'm Bean.");
+
+    // The welcome's step is kept; a Pip from before it has none.
+    st::PetState loaded;
+    pet.welcome = st::WelcomeStep::Wifi;
+    CHECK(st::from_json(st::to_json(pet), loaded) && loaded.welcome == st::WelcomeStep::Wifi && loaded.name == "Bean");
+    pet.welcome = st::WelcomeStep::Done;
+    const std::string json = st::to_json(pet);
+    CHECK(json.find("welcome") == std::string::npos);
+    CHECK(st::from_json(json, loaded) && loaded.welcome == st::WelcomeStep::Done);
+    const std::string open = json.substr(0, json.size() - 1);
+    CHECK(st::from_json(open + ",\"welcome\":9}", loaded) && loaded.welcome == st::WelcomeStep::Done);  // a later version's
+    CHECK(!st::from_json(open + ",\"welcome\":\"x\"}", loaded) && !st::from_json(open + ",\"welcome\":-1}", loaded));
+
+    CHECK(pip::net::error_json("Those are on \"Tom's\" \\ list already.") ==
+          "{\"error\":\"Those are on \\\"Tom's\\\" \\\\ list already.\"}");
+    CHECK(pip::net::html_escape("<b>\"Tom & 'Jerry'\"</b>") ==
+          "&lt;b&gt;&quot;Tom &amp; &#39;Jerry&#39;&quot;&lt;/b&gt;");
+}
+
+// The welcome a new Pip gives (plan §3.17), by touch, by buttons, both ways up.
+void test_welcome()
+{
+    namespace ui = pip::ui;
+    namespace st = pip::state;
+    namespace env = pip::env;
+    using pip::gfx::Turn;
+    using Step = st::WelcomeStep;
+    using NetRequest = ui::Shell::NetRequest;
+    using Hint = ui::RefreshHint;
+    Frame f;
+    std::string problem;
+    for (const bool portrait : {true, false}) {
+        st::PetState pet;
+        pet.welcome = Step::Name;
+        pip::pet::Engine engine(pet);
+        engine.wake(0, 7);
+        pip::focus::Timer timer;
+        ui::Shell shell(engine, timer);
+        st::ScreenPrefs prefs = st::fresh_screen();
+        prefs.portrait = portrait;
+        shell.set_screen(prefs);
+        ui::NetView net;
+        net.revision = 1;
+        net.ready = true;
+        shell.set_net(net);
+        uint32_t at = 100;
+        Turn turn = Turn::Landscape;
+        const auto draw = [&]() {
+            turn = shell.render(f.canvas);
+            const bool fits = targets_fit(shell.targets(), f.canvas, &problem);
+            if (!fits) {
+                std::printf("  welcome step %d: %s\n", static_cast<int>(pet.welcome), problem.c_str());
+            }
+            CHECK(fits);
+        };
+        const auto tap = [&](int id) {
+            shell.handle(tap_target(shell, id, turn), ++at);
+            const Hint hint = shell.pending_hint();
+            draw();
+            return hint;
+        };
+        const auto has = [&](int id) { return shell.targets().index_of(id) >= 0; };
+        const auto net_is = [&](pip::net::Activity activity, pip::net::SetupState setup) {
+            ++net.revision;
+            net.activity = activity;
+            net.setup = setup;
+            shell.set_net(net);
+            const Hint hint = shell.pending_hint();
+            draw();
+            return hint;
+        };
+        draw();
+        CHECK(shell.welcoming());
+        CHECK((f.canvas.height() > f.canvas.width()) == portrait);
+        CHECK(!has(ui::kTargetTabBase) && !has(ui::kTargetBack));  // no tabs, and nothing to go back to
+        CHECK(std::string(shell.status().job) == "1 of 4");
+        CHECK(shell.ms_until_next_tick(at) > ui::Shell::kBlinkIntervalMs);  // no blinking
+
+        // A name: tapped, and one typed on the phone.
+        for (int i = ui::kWelcomeNameCount - 1; i >= 0; --i) {
+            CHECK(tap(ui::kTargetWelcomeName + i) == Hint::Small);
+            CHECK(pet.name == ui::kWelcomeNames[i]);
+        }
+        CHECK(tap(ui::kTargetWelcomeName) == Hint::None);  // Pip already
+        CHECK(engine.rename("WWWWWWWWWWWWWWWW"));  // the widest name there is still fits
+        shell.renamed();
+        CHECK(shell.pending_hint() == Hint::Small);
+        draw();
+        engine.rename("Mochi");
+
+        // Held one way, then the other, then turned around.
+        CHECK(tap(ui::kTargetWelcomeNext) == Hint::Page && pet.welcome == Step::Hold);
+        CHECK(has(ui::kTargetBack));
+        CHECK(tap(portrait ? ui::kTargetWelcomeUpright : ui::kTargetWelcomeSideways) == Hint::None);
+        shell.take_screen_changed();
+        CHECK(tap(portrait ? ui::kTargetWelcomeSideways : ui::kTargetWelcomeUpright) == Hint::Page);
+        CHECK(shell.screen().portrait != portrait && shell.take_screen_changed());
+        CHECK((f.canvas.height() > f.canvas.width()) != portrait);
+        tap(portrait ? ui::kTargetWelcomeUpright : ui::kTargetWelcomeSideways);
+        CHECK(shell.screen().portrait == portrait);
+        const Turn before = turn;
+        CHECK(tap(ui::kTargetWelcomeTurn) == Hint::Page && turn != before && shell.take_screen_changed());
+        tap(ui::kTargetWelcomeTurn);
+        CHECK(turn == before);
+
+        // Wi-Fi put off, then back to it: the strip's Back, and Up held.
+        CHECK(tap(ui::kTargetWelcomeNext) == Hint::Page && pet.welcome == Step::Wifi);
+        tap(ui::kTargetWelcomeNext);  // Later
+        CHECK(pet.welcome == Step::Buttons && shell.take_net_request() == NetRequest::None);
+        tap(ui::kTargetBack);
+        CHECK(pet.welcome == Step::Wifi);
+        shell.handle(hold(pip::input::Button::Up), ++at);
+        draw();
+        CHECK(pet.welcome == Step::Hold);
+        tap(ui::kTargetWelcomeNext);
+
+        // Storage that didn't open offers no setup.
+        net.ready = false;
+        net_is(pip::net::Activity::Off, pip::net::SetupState::Waiting);
+        CHECK(!has(ui::kTargetWelcomeWifi) && has(ui::kTargetWelcomeNext));
+        net.ready = true;
+        net_is(pip::net::Activity::Off, pip::net::SetupState::Waiting);
+
+        // Refused for a low battery, then the hotspot.
+        tap(ui::kTargetWelcomeWifi);
+        CHECK(shell.take_net_request() == NetRequest::StartSetup);
+        CHECK(tap(ui::kTargetWelcomeWifi) == Hint::None && shell.take_net_request() == NetRequest::None);  // under way
+        shell.radio_refused(at);
+        draw();
+        CHECK(std::string(shell.status().job) == "Charge me first");
+        at += ui::Shell::kNoticeMs + 1;
+        shell.tick(at);
+        draw();
+        tap(ui::kTargetWelcomeWifi);
+        CHECK(shell.take_net_request() == NetRequest::StartSetup);
+        std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-wmwm");
+        std::snprintf(net.passphrase, sizeof(net.passphrase), "wmwm-wmwm-wmwm");
+        std::snprintf(net.pin, sizeof(net.pin), "888888");
+        CHECK(net_is(pip::net::Activity::Setup, pip::net::SetupState::Waiting) == Hint::Page);
+        CHECK(!has(ui::kTargetWelcomeWifi) && !has(ui::kTargetSetupCancel) && has(ui::kTargetWelcomeNext));
+        CHECK(!ui::welcome_online(net));
+        // Online, but the town wasn't found: the page takes another try, and Next moves on.
+        net.wifi_saved = true;
+        std::snprintf(net.networks[0], sizeof(net.networks[0]), "Willow Lane");
+        std::snprintf(net.setup_line, sizeof(net.setup_line), "Online, but the town didn't work. See the page.");
+        CHECK(net_is(pip::net::Activity::Setup, pip::net::SetupState::Partly) == Hint::Page);
+        CHECK(!ui::welcome_online(net));
+        // Then everything: what Pip has now, with the hotspot still closing.
+        std::snprintf(net.zone_rule, sizeof(net.zone_rule), "STD+5DST+4,M3.2.0/2,M11.1.0/2");
+        std::snprintf(net.place, sizeof(net.place), "Llanfairpwllgwyngyllgogerychwyrndrobwll, Wales, United Kingdom");
+        CHECK(net_is(pip::net::Activity::Setup, pip::net::SetupState::Done) == Hint::Page);
+        CHECK(ui::welcome_online(net) && !has(ui::kTargetWelcomeWifi));
+        const auto no_clock = f.bytes;
+        shell.set_wall_clock(1793913000, true);
+        CHECK(shell.pending_hint() == Hint::Small);
+        draw();
+        CHECK(f.bytes != no_clock);
+        env::Weather weather;
+        CHECK(env::parse_forecast(kForecastBerlin, env::Units::Celsius, 1793913000, weather));
+        shell.set_weather(weather);
+        CHECK(shell.pending_hint() == Hint::Small);
+        draw();
+        CHECK(net_is(pip::net::Activity::Off, pip::net::SetupState::Done) == Hint::Page);
+        CHECK(has(ui::kTargetWelcomeWifi));  // Set up again
+        tap(ui::kTargetWelcomeNext);
+        CHECK(pet.welcome == Step::Buttons && shell.take_net_request() == NetRequest::None);
+        CHECK(shell.pending_hint() == Hint::None);
+
+        // Mid-hotspot, Later closes it.
+        tap(ui::kTargetBack);
+        net_is(pip::net::Activity::Setup, pip::net::SetupState::Waiting);
+        tap(ui::kTargetWelcomeNext);
+        CHECK(pet.welcome == Step::Buttons && shell.take_net_request() == NetRequest::StopSetup);
+        net_is(pip::net::Activity::Off, pip::net::SetupState::Waiting);
+
+        // Buttons alone: OK points out the way on, then takes it. No swipe or
+        // stray hold leaves the welcome, and both buttons still sleep.
+        for (const auto kind : {pip::input::Kind::SwipeLeft, pip::input::Kind::SwipeRight, pip::input::Kind::LongTouch}) {
+            Event event;
+            event.kind = kind;
+            event.x = 300;
+            event.y = 200;
+            shell.handle(event, ++at);
+            CHECK(shell.welcoming() && shell.pending_hint() == Hint::None);
+        }
+        Event both;
+        both.kind = pip::input::Kind::ButtonsBoth;
+        shell.handle(both, ++at);
+        CHECK(shell.take_sleep_request() && pet.welcome == Step::Buttons);
+        shell.handle(click(pip::input::Button::Ok), ++at);
+        CHECK(shell.focused_target() == ui::kTargetWelcomeNext && shell.welcoming());
+        draw();
+        shell.handle(click(pip::input::Button::Ok), ++at);
+        CHECK(!shell.welcoming() && shell.tab() == ui::Tab::Companion);
+        draw();
+        CHECK(has(ui::kTargetTabBase) && std::string(shell.speech()).find("happy") != std::string::npos);
+
+        // About shows it again: skipped at once, or ended by trying the talk button.
+        tap(ui::kTargetTabBase + 2);
+        tap(ui::kTargetAboutPage);
+        tap(ui::kTargetWelcomeAgain);
+        CHECK(pet.welcome == Step::Name);
+        tap(ui::kTargetWelcomeSkip);
+        CHECK(!shell.welcoming() && shell.tab() == ui::Tab::Companion);
+        engine.set_welcome(Step::Name);
+        shell.handle(hold(pip::input::Button::Ok), ++at);
+        CHECK(shell.welcoming() && shell.take_voice_request() == ui::Shell::VoiceRequest::None);
+        engine.set_welcome(Step::Buttons);
+        draw();
+        shell.handle(hold(pip::input::Button::Ok), ++at);
+        CHECK(!shell.welcoming() && shell.take_voice_request() == ui::Shell::VoiceRequest::Start);
+
+        // No tune over the welcome, even on a holiday; it plays afterwards.
+        engine.set_welcome(Step::Name);
+        shell.voice_stopped(false, "", ++at);
+        shell.set_wall_clock(st::to_epoch({2026, 12, 25, 17, 0, 0}) - at / 1000, true);
+        shell.tick(at += 10000);
+        CHECK(shell.take_chime() == ui::Shell::Chime::None);
+        engine.set_welcome(Step::Done);
+        shell.tick(++at);
+        CHECK(shell.take_chime() == ui::Shell::Chime::Holiday);
+    }
+}
+
+void test_everyday_screens()
+{
+    namespace ui = pip::ui;
+    namespace st = pip::state;
+    namespace notes = pip::notes;
+    namespace fonts = pip::gfx::fonts;
+    using pip::gfx::Turn;
+    using Request = ui::ReaderScreen::Request;
+    Frame f;
+    std::string problem;
+    st::PetState pet;
+    pet.networks_met = 142;
+    pip::pet::Engine engine(pet);
+    pip::focus::Timer timer;
+    ui::Shell shell(engine, timer);
+    st::ScreenPrefs prefs;
+    const int64_t now = st::to_epoch({2026, 11, 11, 19, 5, 0});  // a plain Wednesday, 2:05 pm in New York
+    const auto text = [&shell](int tool) { return std::string(shell.tool_status().line[tool]); };
+
+    // The clock shows under Pip only with a time zone known, as asleep.
+    const auto page = [&]() {
+        shell.render(f.canvas);
+        return f.bytes;
+    };
+    const auto no_clock = page();
+    shell.set_wall_clock(now, true);
+    shell.tick(0);
+    CHECK(page() == no_clock);
+    ui::NetView net;
+    net.revision = 1;
+    net.ready = true;
+    net.twelve_hour = true;
+    net.fahrenheit = true;
+    std::snprintf(net.zone_name, sizeof(net.zone_name), "America/New_York");
+    std::snprintf(net.zone_rule, sizeof(net.zone_rule), "STD+5DST+4,M3.2.0/2,M11.1.0/2");
+    shell.set_net(net);
+    const auto clock = page();
+    CHECK(clock != no_clock);
+    shell.tick(60 * 1000);
+    shell.tick(61 * 1000);  // any blink is over
+    CHECK(page() != clock);  // a minute later
+
+    // No Reader, or no book: no button. A book: the button, on every layout.
+    shell.set_last_book("Moby Dick; Or, The Whale", 34);
+    shell.render(f.canvas);
+    CHECK(shell.targets().index_of(ui::kTargetContinue) < 0);
+    shell.attach_reader();
+    for (const bool portrait : {false, true}) {
+        prefs.portrait = portrait;
+        shell.set_screen(prefs);
+        for (const char *title : {"", "Moby Dick; Or, The Whale", "A title that goes on for a good deal longer than any button"}) {
+            shell.set_last_book(title, 34);
+            CHECK(shell.pending_hint() != ui::RefreshHint::None);
+            shell.render(f.canvas);
+            CHECK(shell.targets().index_of(ui::kTargetContinue) >= 0);
+            CHECK(targets_fit(shell.targets(), f.canvas, &problem));
+            shell.set_last_book(title, 34);  // nothing new: no refresh
+            CHECK(shell.pending_hint() == ui::RefreshHint::None);
+        }
+        for (const int percent : {-1, 99, 100}) {  // none, or finished
+            shell.set_last_book("Moby Dick; Or, The Whale", percent);
+            shell.render(f.canvas);
+            CHECK(shell.targets().index_of(ui::kTargetContinue) < 0);
+            CHECK(targets_fit(shell.targets(), f.canvas, &problem));
+        }
+        shell.set_last_book("Moby Dick; Or, The Whale", 0);
+        shell.render(f.canvas);
+        CHECK(shell.targets().index_of(ui::kTargetContinue) >= 0);  // just begun
+    }
+    CHECK(problem.empty());
+    if (!problem.empty()) {
+        std::printf("  %s\n", problem.c_str());
+    }
+
+    // Tapping it opens the Reader and asks for the book, once.
+    shell.handle(tap_target(shell, ui::kTargetContinue, Turn::PortraitClockwise), 62000);
+    CHECK(shell.tool() == ui::Shell::Tool::Reader && shell.take_reader_request() == Request::Resume);
+    CHECK(shell.take_reader_request() == Request::None);
+    // The tile still opens the library.
+    shell.reader()->failed("");
+    shell.render(f.canvas);
+    shell.handle(tap_target(shell, ui::kTargetTabBase + 1, Turn::PortraitClockwise), 62010);
+    shell.render(f.canvas);
+    shell.handle(tap_target(shell, ui::kTargetToolBase + ui::kToolReader, Turn::PortraitClockwise), 62020);
+    CHECK(shell.take_reader_request() == Request::Library);
+    shell.render(f.canvas);
+    shell.handle(tap_target(shell, ui::kTargetTabBase + 1, Turn::PortraitClockwise), 62030);
+
+    // The tiles, bare: tools not attached aren't ready.
+    shell.set_last_book("", -1);
+    shell.render(f.canvas);
+    CHECK(!shell.tool_status().ready[ui::kToolNotes] && !shell.tool_status().ready[ui::kToolSudoku]);
+    CHECK(text(ui::kToolReader) == "No book yet" && text(ui::kToolFocus) == "25 minutes");
+    CHECK(text(ui::kToolEnvironment) == "Air and weather" && text(ui::kToolJournal) == "Nothing yet");
+    CHECK(text(ui::kToolWifi) == "142 networks met" && text(ui::kToolNearby) == "Nobody yet");
+
+    // And with everything there.
+    notes::Book book;
+    const auto add = [&book](notes::Op op, const char *title) {
+        notes::Edit edit;
+        edit.op = op;
+        edit.title = title;
+        CHECK(notes::apply(book, edit, 0));
+    };
+    shell.attach_notes(book);
+    shell.render(f.canvas);
+    CHECK(text(ui::kToolNotes) == "Nothing yet");
+    add(notes::Op::AddList, "Shopping");
+    shell.notes_updated();
+    shell.render(f.canvas);
+    CHECK(text(ui::kToolNotes) == "1 list");
+    add(notes::Op::AddNote, "Weekend");
+    add(notes::Op::AddNote, "Ideas");
+    shell.render(f.canvas);
+    CHECK(text(ui::kToolNotes) == "1 list, 2 notes");
+    pip::sudoku::Game puzzle;
+    shell.attach_sudoku(puzzle);
+    st::LifeGame life;
+    shell.attach_life(life);
+    shell.attach_images();
+    st::Journal journal;
+    st::add_event(journal, {now - 3 * 24 * 3600, st::EventKind::Hatched, 0, 0});
+    shell.attach_journal(journal);
+    pip::env::Indoor indoor;
+    indoor.valid = true;
+    indoor.celsius = 20.1f;
+    indoor.humidity = 40;
+    shell.set_indoor(indoor);
+    shell.render(f.canvas);
+    CHECK(text(ui::kToolSudoku) == "Pick a puzzle" && text(ui::kToolLife) == "2 to 4 players");
+    CHECK(text(ui::kToolImages) == "Asleep: Pip" && text(ui::kToolEnvironment) == "68° inside");
+    CHECK(text(ui::kToolJournal) == "1 entry");
+    st::add_event(journal, {now - 14 * 3600, st::EventKind::FocusDone, 25, 0});  // 12:05 am in New York
+    st::add_event(journal, {now - 15 * 3600, st::EventKind::FocusDone, 25, 0});  // and 11:05 pm the day before
+    pip::sudoku::start(puzzle, pip::sudoku::Level::Medium);
+    st::new_life_game(life, 2, 20);
+    st::change_life(life, 1, -6);
+    timer.start_work(now + 61);
+    shell.tick(62040);
+    shell.set_last_book("Moby Dick; Or, The Whale", 34);
+    shell.render(f.canvas);
+    CHECK(text(ui::kToolJournal) == "1 today" && text(ui::kToolLife) == "20 / 14" && text(ui::kToolReader) == "34% read");
+    CHECK(text(ui::kToolFocus) == "25 min left");
+    int empty = 0;
+    for (int cell = 0; cell < pip::sudoku::kCells; ++cell) {
+        empty += pip::sudoku::digit_at(puzzle, cell) == 0 ? 1 : 0;
+    }
+    CHECK(empty > 0 && text(ui::kToolSudoku) == "Medium, " + std::to_string(empty) + " to go");
+    // Nothing on a tile is cut, either way up, with big numbers too.
+    st::new_life_game(life, 4, 40);
+    st::change_life(life, 2, -19);
+    pip::social::Encounters met;
+    for (int i = 0; i < 64; ++i) {
+        met.note(pip::social::PeerKind::Pip, 100 + i, "", -60, now);
+    }
+    shell.attach_social(met);
+    shell.set_social(1, true, false, 0);
+    prefs.sleep = st::SleepShow::Picture;
+    for (const bool portrait : {false, true}) {
+        prefs.portrait = portrait;
+        shell.set_screen(prefs);
+        shell.render(f.canvas);
+        CHECK(targets_fit(shell.targets(), f.canvas, &problem));
+        for (int i = 0; i < ui::kToolCount; ++i) {
+            const int at = shell.targets().index_of(ui::kTargetToolBase + i);
+            CHECK(at >= 0);
+            const int width = pip::gfx::text_width(fonts::ui_sans_20, text(i).c_str());
+            CHECK(width > 0 && width <= shell.targets().at(at).rect.w - 16);
+            if (width > shell.targets().at(at).rect.w - 16) {
+                std::printf("  tile %d is cut: %s\n", i, text(i).c_str());
+            }
+        }
+        CHECK(text(ui::kToolLife) == "40/40/21/40" && text(ui::kToolNearby) == "Visible, 64 met");
+        CHECK(text(ui::kToolWifi) == (portrait ? "142 networks met" : "142 met"));
+    }
+
+    // The Journal upright: every row in the short wording, none cut (324 px
+    // beside the widest time).
+    const st::Event events[] = {
+        {now, st::EventKind::Hatched, 0, 0},       {now, st::EventKind::FocusDone, 120, 0},
+        {now, st::EventKind::SudokuSolved, 1, 112}, {now, st::EventKind::NetworksMet, 188, 0},
+        {now, st::EventKind::VoiceNote, 59, 0},    {now, st::EventKind::VoiceNote, 120, 0},
+        {now, st::EventKind::MetPip, 12, 0},       {now, st::EventKind::MetPwnagotchi, 12, 0},
+    };
+    for (const st::Event &event : events) {
+        char line[96];
+        ui::describe_event(event, line, sizeof(line), true);
+        CHECK(pip::gfx::text_width(fonts::ui_sans_20, line) <= 324);
+    }
+    CHECK(pip::gfx::text_width(fonts::ui_sans_20, "12:56 am") <= 132 - 24 - 8);
+    char line[96];
+    ui::describe_event({0, st::EventKind::SudokuSolved, 1, 12}, line, sizeof(line), true);
+    CHECK(std::strcmp(line, "Medium Sudoku in 12 min.") == 0);
+    ui::describe_event({0, st::EventKind::VoiceNote, 83, 0}, line, sizeof(line), true);
+    CHECK(std::strcmp(line, "Voice note, 1:23.") == 0);
+
+    // The scan's result keeps clear of Scan again: inside the button's box
+    // there's only the button.
+    pip::net::Survey survey;
+    survey.revision = 1;
+    survey.ok = true;
+    survey.found = 188;
+    survey.count = 0;
+    shell.set_survey(survey, nullptr, 112, now - 999 * 60, 62050);
+    prefs.portrait = true;
+    shell.set_screen(prefs);
+    shell.render(f.canvas);
+    shell.handle(tap_target(shell, ui::kTargetToolBase + ui::kToolWifi, Turn::PortraitClockwise), 62060);
+    shell.render(f.canvas);
+    const int scan = shell.targets().index_of(ui::kTargetWifiScan);
+    CHECK(scan >= 0);
+    if (scan >= 0) {
+        const pip::gfx::Rect target = shell.targets().at(scan).rect;
+        const pip::gfx::Rect box = {target.x + 4, target.y + 6, target.w - 8, target.h - 12};
+        Frame alone;
+        Canvas button(480, 800, alone.bytes.data());
+        button.clear(Gray::White);
+        ui::draw_button(button, box, "Scan again", true);
+        bool same = true;
+        for (int y = target.y; y < target.bottom(); ++y) {
+            for (int x = target.x; x < target.right(); ++x) {
+                same = same && f.canvas.pixel(x, y) == button.pixel(x, y);
+            }
+        }
+        CHECK(same);
+    }
+}
+
+// Settings' Sound and sleep: silence, and how long Pip stays awake.
+void test_sound_and_sleep()
+{
+    namespace ui = pip::ui;
+    namespace st = pip::state;
+    using Chime = ui::Shell::Chime;
+    using pip::gfx::Turn;
+
+    // screen.json: both optional, so older files keep sound and 3 minutes.
+    st::ScreenPrefs prefs;
+    CHECK(prefs.sound && prefs.sleep_minutes == 3 && st::fresh_screen().sound);
+    st::ScreenPrefs read;
+    read.sound = false;
+    read.sleep_minutes = 10;
+    CHECK(st::from_json(R"({"v":2,"seq":4,"portrait":true,"turned":false,"sleep":"pip","picture":""})", read));
+    CHECK(read.sound && read.sleep_minutes == 3);
+    for (const int minutes : st::kSleepMinutes) {
+        prefs.sound = !prefs.sound;
+        prefs.sleep_minutes = minutes;
+        CHECK(st::from_json(st::to_json(prefs), read));
+        CHECK(read.sound == prefs.sound && read.sleep_minutes == minutes);
+    }
+    for (const char *odd : {"0", "2", "-1", "1e9", "\"10\"", "null"}) {  // never a length Settings doesn't offer
+        const std::string json = std::string(R"({"v":2,"seq":4,"portrait":true,"turned":false,"sleep":"pip","picture":"",)") +
+                                 "\"sleep_after\":" + odd + "}";
+        CHECK(st::from_json(json, read) && read.sleep_minutes == 3);
+    }
+
+    Frame f;
+    std::string problem;
+    st::PetState pet;
+    pip::pet::Engine engine(pet);
+    pip::focus::Timer timer;
+    ui::Shell shell(engine, timer);
+    const int64_t halloween = st::to_epoch({2026, 10, 31, 12, 0, 0});
+    shell.set_wall_clock(halloween, true);
+    for (const bool portrait : {false, true}) {
+        const Turn turn = portrait ? Turn::PortraitClockwise : Turn::Landscape;
+        st::ScreenPrefs start;
+        start.portrait = portrait;
+        shell.set_screen(start);
+        shell.render(f.canvas);
+        shell.handle(tap_target(shell, ui::kTargetTabBase + 2, turn), 10);
+        shell.render(f.canvas);
+        shell.handle(tap_target(shell, ui::kTargetSoundPage, turn), 20);
+        CHECK(shell.settings_page() == ui::SettingsPage::Sound);
+        shell.render(f.canvas);
+        CHECK(targets_fit(shell.targets(), f.canvas, &problem));
+        shell.handle(tap_target(shell, ui::kTargetSleepAfter + 1, turn), 30);  // already 3 minutes
+        CHECK(!shell.take_screen_changed());
+        shell.handle(tap_target(shell, ui::kTargetSleepAfter + 2, turn), 40);
+        CHECK(shell.take_screen_changed() && shell.screen().sleep_minutes == 10);
+        shell.render(f.canvas);
+        shell.handle(tap_target(shell, ui::kTargetSleepAfter, turn), 50);
+        CHECK(shell.take_screen_changed() && shell.screen().sleep_minutes == 1);
+        shell.render(f.canvas);
+        shell.handle(tap_target(shell, ui::kTargetSound, turn), 60);
+        CHECK(shell.take_screen_changed() && !shell.screen().sound);
+        shell.render(f.canvas);
+        CHECK(targets_fit(shell.targets(), f.canvas, &problem));
+        shell.handle(tap_target(shell, ui::kTargetSoundBack, turn), 70);
+        CHECK(shell.settings_page() == ui::SettingsPage::List);
+    }
+    CHECK(problem.empty());
+
+    // Silent: a focus session ends without a chime, and Halloween's tune waits.
+    shell.tick(100);
+    CHECK(shell.take_chime() == Chime::None && pet.tune_day == 0);
+    timer.start_work(halloween);
+    shell.set_wall_clock(halloween + 25 * 60, true);
+    shell.tick(200);
+    CHECK(timer.phase() == pip::focus::Phase::Done && shell.take_chime() == Chime::None);
+    // Sound back on: nothing late from the session, then the day's tune.
+    st::ScreenPrefs loud = shell.screen();
+    loud.sound = true;
+    shell.set_screen(loud);
+    CHECK(shell.take_chime() == Chime::None);
+    shell.tick(300);
+    CHECK(shell.take_chime() == Chime::Holiday && pet.tune_day == 20261031);
+}
+
 int main()
 {
     test_pixels_and_clipping();
@@ -6909,6 +8296,11 @@ int main()
     test_pet_state_migration();
     test_pet_engine();
     test_focus_timer();
+    test_focus_after_flat_battery();
+    test_setup_window();
+    test_setup_units();
+    test_pin_guard();
+    test_large_notes();
     test_shell_focus_flow();
     test_pwnagotchi_reference_frame();
     test_pwnagotchi_stock_advert();
@@ -6926,7 +8318,11 @@ int main()
     test_notes_edits();
     test_notes_json();
     test_notes_parse_edit();
+    test_notes_pin();
+    test_glance();
     test_shell_notes();
+    test_shell_pin();
+    test_glance_sleep_screen();
     test_weather();
     test_shell_environment();
     test_zone();
@@ -6967,6 +8363,10 @@ int main()
     test_journal_timeline();
     test_shell_orientation();
     test_portrait_tools();
+    test_everyday_screens();
+    test_sound_and_sleep();
+    test_pet_name();
+    test_welcome();
     test_images_tool();
     test_picture_turns();
     test_gray_images();

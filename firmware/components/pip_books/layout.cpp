@@ -129,9 +129,17 @@ std::string_view TextWindow::at(uint32_t offset, size_t want)
         const size_t room = std::min<size_t>(buffer_.size(), total - offset);
         length_ = kept + source_.read(offset + static_cast<uint32_t>(kept), buffer_.data() + kept, room - kept);
         loaded_ = true;
+        failed_ = failed_ || length_ < room;
         want = std::min(want, length_);
     }
     return {buffer_.data() + (offset - base_), want};
+}
+
+bool TextWindow::take_failed()
+{
+    const bool failed = failed_;
+    failed_ = false;
+    return failed;
 }
 
 Layout::Layout(const PageSpec &spec) : spec_(spec)
@@ -545,6 +553,11 @@ std::vector<Cursor> paginate(TextWindow &text, const Layout &layout, const std::
         }
     } while (at.offset < total);
     return pages;
+}
+
+bool reaches_end(TextWindow &text, const Layout &layout, const std::vector<Cursor> &pages)
+{
+    return !pages.empty() && layout.page(text, pages.back(), nullptr).offset >= text.size();
 }
 
 size_t page_of(const std::vector<Cursor> &pages, uint32_t offset)

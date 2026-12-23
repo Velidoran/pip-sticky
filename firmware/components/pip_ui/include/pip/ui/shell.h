@@ -25,6 +25,7 @@
 #include "pip/ui/journal_screen.h"
 #include "pip/ui/life_screen.h"
 #include "pip/ui/nearby_screen.h"
+#include "pip/ui/glance.h"
 #include "pip/ui/notes_screen.h"
 #include "pip/ui/reader_screen.h"
 #include "pip/ui/refresh.h"
@@ -32,6 +33,7 @@
 #include "pip/ui/settings.h"
 #include "pip/ui/sudoku_screen.h"
 #include "pip/ui/voice_screen.h"
+#include "pip/ui/welcome.h"
 #include "pip/ui/wifi_screen.h"
 
 namespace pip::ui {
@@ -80,11 +82,13 @@ public:
     void set_power(state::BatteryLevel level, uint32_t now_ms);
     state::BatteryLevel power() const { return power_; }
     // Radio work the screen asked for was refused for a low battery: the
-    // status strip says "Charge me first" for kRefusedMs.
-    static constexpr uint32_t kRefusedMs = 4000;
+    // status strip says "Charge me first" for kNoticeMs.
+    static constexpr uint32_t kNoticeMs = 4000;
     void radio_refused(uint32_t now_ms);
     // The status strip as last drawn (for tests).
     const StatusModel &status() const { return status_; }
+    // What the Tools tiles said when last drawn (for tests).
+    const ToolStatus &tool_status() const { return tool_status_; }
     void set_wall_clock(int64_t offset_s, bool valid);
     // The network service's latest status; redraws when its revision changes.
     void set_net(const NetView &net);
@@ -146,6 +150,11 @@ public:
     // is the day itself (Pip says something) rather than a day around it.
     pet::Occasion occasion(uint32_t now_ms, bool *the_day = nullptr) const;
     bool recording() const { return recording_; }
+    // The welcome a new Pip gives (plan §3.17) is on screen, in place of the
+    // tabs. Its step is in the pet's state, so it goes on after a restart.
+    bool welcoming() const { return engine_.state().welcome != state::WelcomeStep::Done; }
+    // Pip's name changed elsewhere (the setup page or the phone page).
+    void renamed() { mark(RefreshHint::Small); }
     // A finished scan for the Wi-Fi tool: which networks are new to Pip, and
     // when it ran (epoch seconds). New ones make Pip curious.
     void set_survey(const net::Survey &survey, const bool *is_new, int new_count, int64_t at, uint32_t now_ms);
@@ -168,10 +177,10 @@ public:
     void set_listening(const net::Listening &listening, uint32_t now_ms);
     // The channel a Listen request stays on (0: hop).
     int listen_channel() const { return listen_channel_; }
-    // What a StartCapture request wants: the filter, and the notable row for a
-    // one-network capture (-1 otherwise).
+    // What a StartCapture request wants: the filter, and the notable network's
+    // key for a one-network capture (0 otherwise).
     net::CaptureFilter capture_filter() const { return capture_req_filter_; }
-    int capture_index() const { return capture_req_index_; }
+    uint32_t capture_key() const { return capture_req_key_; }
     bool wifi_open() const { return tab_ == Tab::Tools && tool_ == Tool::Wifi; }
     // The network a ForgetNetwork request is for.
     int forget_slot() const { return forget_slot_; }
@@ -198,6 +207,10 @@ public:
     ReaderScreen *reader() { return reader_ ? &*reader_ : nullptr; }
     ReaderScreen::Request take_reader_request();
     void reader_updated(RefreshHint hint = RefreshHint::Page);
+    // The book read last, from reader.json: Companion offers to go on with it
+    // (Request::Resume) and the Reader's tile says how far in. percent -1 for
+    // none; an empty title when only the place is known.
+    void set_last_book(const std::string &title, int percent);
     bool reader_open() const { return tab_ == Tab::Tools && tool_ == Tool::Reader; }
     // A book's page is on screen: the caller lets Pip stay awake longer.
     bool reading() const { return reader_open() && reader_->on_page(); }
@@ -270,7 +283,7 @@ public:
     // True once after the focus timer's durable state changed (the caller saves it).
     bool take_focus_changed();
     // The chime to play, once per finished session; Holiday plays
-    // tune_occasion()'s tune, once on the day itself.
+    // tune_occasion()'s tune, once on the day itself. None while sounds are off.
     Chime take_chime();
     pet::Occasion tune_occasion() const { return tune_occasion_; }
     // True once after the user asked to sleep (Up and Down held together).
@@ -282,6 +295,9 @@ public:
     // After render_sleep(): when Pip fell asleep, as drawn ("9:14 pm"; ""
     // without a clock), for a timer wake that draws the sleep screen again.
     const char *asleep_since() const { return since_; }
+    // The date, forecast and pin on the last sleep screen (plan §4.5), for a
+    // timer wake that draws the next day; shown_date is 0 when it had no date.
+    const Glance &asleep_glance() const { return glance_; }
     // What Pip wore on the last sleep screen (plan §3.11), for timer wakes
     // that redraw its corner of a sleep picture.
     pet::Outfit asleep_outfit() const { return sleep_outfit_; }
@@ -292,6 +308,15 @@ private:
     int64_t wall(uint32_t now_ms) const { return wall_valid_ ? wall_offset_ + now_ms / 1000 : now_ms / 1000; }
     void mark(RefreshHint hint);
     void draw_screen(gfx::Canvas &canvas);
+    void draw_welcome_screen(gfx::Canvas &canvas);
+    // An input during the welcome. True when that's all there is to do; false
+    // when it ended the welcome and goes on as usual (OK held to talk).
+    bool handle_welcome(const input::Event &event, uint32_t now_ms);
+    void activate_welcome(int target_id, uint32_t now_ms);
+    void welcome_to(state::WelcomeStep step);
+    static constexpr uint32_t kFreshBoots = 5;  // a Pip this new says it has just hatched
+    // Whether the local time is known well enough to show a date.
+    bool local_time_known() const { return wall_valid_ && (has_phone_zone_ || weather_.valid); }
     // Whether the current screen has a portrait layout yet.
     bool portrait_ready() const;
     // The turn for screens that always have a portrait layout.
@@ -306,11 +331,14 @@ private:
     void open_sudoku(uint32_t now_ms);
     void open_life(uint32_t now_ms);
     void open_reader();
+    void resume_book();
     void open_wifi();
     void open_nearby();
     void open_voice();
     void plan_voice();  // works out the open note's card
     void leave_tool();
+    // What the Tools tiles say (`wide`: portrait's, with room for more words).
+    void fill_tool_status(ToolStatus &status, bool wide) const;
     void draw_focus(gfx::Canvas &canvas);  // the ring around the focused target, for button users
     PortalView portal_view() const;
     // Settings' Phone page, from anywhere (the library's Add books, the status
@@ -361,12 +389,16 @@ private:
     RefreshHint hint_ = RefreshHint::Page;
     uint32_t last_tick_ms_ = 0;
     state::BatteryLevel power_ = state::BatteryLevel::Unknown;
-    bool refused_ = false;         // "Charge me first" is in the status strip
-    uint32_t refused_until_ = 0;
+    // Something for the status strip to say for kNoticeMs: "Charge me first",
+    // or that a pinned list shows while Pip sleeps.
+    void notice(const char *text, uint32_t now_ms);
+    const char *notice_ = nullptr;
+    uint32_t notice_until_ = 0;
 
     bool reacting_ = false;
     bool listening_ = false;
-    pet::Reaction reaction_;
+    std::string reaction_line_;  // our copy of what the reaction says
+    pet::Reaction reaction_;     // its line points into reaction_line_
     uint32_t reaction_until_ = 0;
     bool blinking_ = false;
     uint32_t next_blink_at_ = kBlinkIntervalMs;
@@ -387,6 +419,9 @@ private:
     std::optional<SudokuScreen> sudoku_;
     std::optional<LifeScreen> life_;
     std::optional<ReaderScreen> reader_;
+    std::string last_book_title_;
+    int last_book_percent_ = -1;
+    ToolStatus tool_status_;
     std::optional<ImagesScreen> images_;
     const uint8_t *sleep_pixels_ = nullptr;
     gfx::PictureInfo sleep_info_;
@@ -404,7 +439,10 @@ private:
     int listen_new_ = 0;  // networks new to Pip heard this listening session, not yet counted
     net::CaptureFilter capture_filter_ = net::CaptureFilter::All;      // the chip's choice (all / management)
     net::CaptureFilter capture_req_filter_ = net::CaptureFilter::All;  // what StartCapture asks for
-    int capture_req_index_ = -1;                                      // the notable row for OneNetwork
+    uint32_t capture_req_key_ = 0;                                    // the notable network for OneNetwork
+    // The networks in the Listen view's rows as last drawn: heard_ can re-sort
+    // up to kListenRedrawMs before the screen shows it.
+    uint32_t drawn_networks_[net::Listening::kNotable] = {};
     int wifi_page_ = 0;
     const state::Journal *journal_ = nullptr;
     std::vector<state::Event> events_;
@@ -439,6 +477,11 @@ private:
     VoiceAdd voice_add_;
     std::string voice_undo_;  // the note whose items were just added
     const notes::Book *book_ = nullptr;
+    // Pinning a list or note, here or on the phone page, asks to see it while
+    // Pip sleeps, so the sleep screen goes back to Pip's own. True then.
+    bool follow_pin();
+    uint32_t pinned_ = 0;  // the pin follow_pin() last saw
+    Glance glance_ = {};   // as last put on the sleep screen
     env::Indoor indoor_;
     env::Weather weather_;
     const env::History *history_ = nullptr;

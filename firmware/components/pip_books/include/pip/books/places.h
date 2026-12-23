@@ -28,6 +28,7 @@ struct ReaderState {
     int size = 1;      // the text size
     bool clockwise = true;
     std::string last;  // the book read last, to open again
+    std::string last_title;  // its title, for Companion's Continue reading; "" from older files
     uint32_t clock = 0;
     std::vector<Place> places;
 };

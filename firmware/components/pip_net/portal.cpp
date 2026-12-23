@@ -4,13 +4,17 @@
 // open it by themselves as a captive portal.
 //
 // The page takes a network's name and password (Pip keeps up to four; a name
-// it already knows gets the new password), the PIN from Pip's screen and,
-// optionally, the transcription service: the bridge's address and its token,
-// or an OpenAI key. With a network saved, the Wi-Fi fields may stay empty to
-// set transcription alone. It never sends any secret back: after a success
+// it already knows gets the new password) and the PIN from Pip's screen.
+// Optionally it takes a town for the weather, a name for Pip and the
+// transcription service: the bridge's address and its token, or an OpenAI key.
+// Its script adds the phone's time zone, so one visit sets everything the
+// clock and the weather need (plan §3.17). With a network saved, the Wi-Fi
+// fields may stay empty to set the rest alone. It never sends any secret back: after a success
 // it says "Wi-Fi connected" and, for a key, "ends in …abcd".
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <string>
 
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -20,6 +24,7 @@
 #include "internal.h"
 #include "lwip/sockets.h"
 #include "pip/net/wire.h"
+#include "zone_script.h"
 
 namespace pip::net {
 namespace {
@@ -27,19 +32,15 @@ namespace {
 constexpr char kTag[] = "net";
 constexpr uint8_t kHotspotIp[4] = {192, 168, 4, 1};
 constexpr char kPageUrl[] = "http://192.168.4.1/";
-constexpr int kMaxBadPins = 5;
-constexpr size_t kMaxBody = 1900;
+constexpr size_t kMaxBody = 2600;  // every field at its longest, URL-encoded
 
 SemaphoreHandle_t s_lock = nullptr;
 httpd_handle_t s_server = nullptr;
-char s_pin[8] = "";
-int s_bad_pins = 0;
-bool s_pin_reset = false;
-bool s_key_saved = false;
-bool s_wifi_saved = false;
+PinGuard s_pin;
+SetupKnown s_known;
 SetupPhase s_phase = SetupPhase::Waiting;
-char s_detail[120] = "";
-char s_hint[12] = "";
+char s_detail[260] = "";
+bool s_key_saved = false;  // with the last details
 bool s_submitted = false;
 Submission s_pending;
 
@@ -59,24 +60,48 @@ constexpr char kPageHead[] =
     "input[type=checkbox]{width:auto}h2{font-size:1.2em;margin-top:1.5em}"
     ".hint{font-size:.9em;margin:.2em 0 0}button{margin-top:1.5em;font-size:1.1em;padding:.5em 1.5em}</style>";
 
-constexpr char kForm[] =
-    "<h1>Pip setup</h1>%s"
+// The form's parts, around what depends on what Pip already knows.
+constexpr char kFormWifi[] =
     "<p>Pip joins this Wi-Fi to check the details, then keeps them encrypted and never shows them again. It "
     "remembers up to four networks; a name it already knows gets the new password.</p>"
     "<form method=\"post\" action=\"/save\" autocomplete=\"off\">"
-    "<label>Wi-Fi name<input name=\"ssid\" maxlength=\"32\"%s autocapitalize=\"none\" "
-    "autocorrect=\"off\" spellcheck=\"false\"></label>"
-    "<label>Wi-Fi password<input name=\"pass\" type=\"password\" maxlength=\"63\"></label>%s"
-    "<h2>Voice notes (optional)</h2>"
+    "<label>Wi-Fi name<input name=\"ssid\" maxlength=\"32\" autocapitalize=\"none\" "
+    "autocorrect=\"off\" spellcheck=\"false\"";
+constexpr char kFormPassword[] =
+    "></label><label>Wi-Fi password<input name=\"pass\" type=\"password\" maxlength=\"63\"></label>";
+constexpr char kFormPlace[] =
+    "<h2>Weather and clock (optional)</h2>"
+    "<label>Your town or postal code<input name=\"place\" maxlength=\"60\" placeholder=\"Springfield\"></label>"
+    "<label>Temperatures in <select id=\"u\" name=\"units\"><option value=\"c\">&deg;C</option>"
+    "<option value=\"f\"";
+constexpr char kFormZone[] =
+    ">&deg;F</option></select></label>"
+    "<input id=\"zn\" name=\"zone\" type=\"hidden\"><input id=\"zr\" name=\"rule\" type=\"hidden\">"
+    "<input id=\"zh\" name=\"twelve\" type=\"hidden\">"
+    "<p class=\"hint\" id=\"zt\"></p><p class=\"hint\">Weather data by Open-Meteo.com (CC BY 4.0).</p>";
+constexpr char kFormVoice[] =
+    "<details><summary>Voice notes as text (optional)</summary>"
     "<p class=\"hint\">Pip sends voice notes to your own transcription bridge for their text.</p>"
     "<label>Bridge address<input name=\"service\" maxlength=\"95\" placeholder=\"http://192.168.1.10:8178\" "
     "autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\"></label>"
     "<label>Bridge token (or an OpenAI API key, with no address)<input id=\"k\" name=\"key\" type=\"password\" "
     "maxlength=\"199\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\"></label>"
     "<label class=\"hint\"><input type=\"checkbox\" onclick=\"k.type=this.checked?'text':'password'\"> Show it"
-    "</label><p class=\"hint\">%s</p>"
+    "</label><p class=\"hint\">";
+constexpr char kFormEnd[] =
+    "</p></details>"
     "<label>Setup PIN (on Pip's screen)<input name=\"pin\" inputmode=\"numeric\" maxlength=\"6\" required></label>"
     "<button>Save and connect</button></form>";
+// Fills in the phone's time zone and, until Pip has a town, the units its
+// region uses. Without scripts Pip goes by the town's offset instead.
+constexpr char kFormScript[] =
+    "<script>" PIP_PHONE_ZONE_JS
+    "try{const z=phoneZone(),$=i=>document.getElementById(i);$('zn').value=z.name;$('zr').value=z.rule;"
+    "$('zh').value=z.twelve_hour?'1':'0';"
+    "if(!zone)$('zt').textContent='Pip takes the time zone from this phone: '+z.name+'.'}"
+    "catch(e){}"
+    "if(!place&&/-(US|LR|BS|BZ|KY|PW|FM|MH)\\b/i.test(navigator.language))document.getElementById('u').value='f'"
+    "</script>";
 
 esp_err_t send_page(httpd_req_t *req, const char *body, bool refresh = false)
 {
@@ -97,18 +122,10 @@ bool read_body(httpd_req_t *req, char *body, size_t size)
     if (req->content_len >= size) {
         return false;
     }
-    size_t got = 0;
-    while (got < req->content_len) {
-        const int n = httpd_req_recv(req, body + got, req->content_len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        }
-        if (n <= 0) {
-            return false;
-        }
-        got += n;
+    if (!server_read_body(req, body)) {
+        return false;
     }
-    body[got] = '\0';
+    body[req->content_len] = '\0';
     return true;
 }
 
@@ -132,45 +149,54 @@ bool optional_field(const char *body, const char *name, char *out, size_t size)
 bool pin_matches(const char *body)
 {
     char pin[12];
-    const bool ok = form_value(body, "pin", pin, sizeof(pin)) && std::strcmp(pin, s_pin) == 0;
-    if (ok) {
-        s_bad_pins = 0;
-    } else if (++s_bad_pins >= kMaxBadPins) {
-        s_bad_pins = 0;
-        s_pin_reset = true;  // the service draws a new PIN
-        ESP_LOGW(kTag, "setup: %d wrong PINs; a new PIN goes on the screen", kMaxBadPins);
-    } else {
+    const PinGuard::Answer answer = s_pin.check(form_value(body, "pin", pin, sizeof(pin)) ? pin : "");
+    if (answer == PinGuard::Answer::Wrong) {
         ESP_LOGW(kTag, "setup: wrong PIN");
+    } else if (answer == PinGuard::Answer::UsedUp) {
+        ESP_LOGW(kTag, "setup: too many wrong PINs; a new PIN goes on the screen");
     }
-    return ok;
+    return answer == PinGuard::Answer::Right;
 }
 
 esp_err_t handle_form(httpd_req_t *req)
 {
-    char status[260] = "";
-    const char *key_hint = "";
-    bool wifi_saved = false;
+    std::string page = "<h1>Pip setup</h1>";
+    SetupKnown known;
     {
         Lock lock;
         if (s_phase == SetupPhase::Connected) {
-            std::snprintf(status, sizeof(status), "<p><b>%s</b> You can enter different details below.</p>",
-                          s_detail);
+            page += "<p><b>" + html_escape(s_detail) + "</b> You can enter different details below.</p>";
         }
-        key_hint = s_key_saved ? "Transcription is set. Leave these empty to keep it, or enter just a new token."
-                               : "You can also add these later.";
-        wifi_saved = s_wifi_saved;
+        known = s_known;
     }
+    page += kFormWifi;
+    page += known.wifi ? "" : " required";
+    page += kFormPassword;
     // Before anything is saved on this unit, say that the save makes Pip's
     // permanent encryption key (the user's choice for release, 2026-12-15).
-    const char *wifi_hint = wifi_saved ? "<p class=\"hint\">Leave both empty to keep the networks Pip knows.</p>"
-                            : !store_is_open()
-                                ? "<p class=\"hint\">This first save also makes the key that encrypts your "
-                                  "details. It stays in Pip's chip for good; other firmware still installs "
-                                  "afterwards.</p>"
-                                : "";
-    char page[sizeof(kForm) + sizeof(status) + 260];
-    std::snprintf(page, sizeof(page), kForm, status, wifi_saved ? "" : " required", wifi_hint, key_hint);
-    return send_page(req, page);
+    if (known.wifi) {
+        page += "<p class=\"hint\">Leave both empty to keep the networks Pip knows.</p>";
+    } else if (!store_is_open()) {
+        page += "<p class=\"hint\">This first save also makes the key that encrypts your details. It stays in Pip's "
+                "chip for good; other firmware still installs afterwards.</p>";
+    }
+    page += kFormPlace;
+    page += known.fahrenheit ? " selected" : "";
+    page += kFormZone;
+    page += std::string("<input name=\"had\" type=\"hidden\" value=\"") + (known.fahrenheit ? "f" : "c") + "\">";
+    if (known.place) {
+        page += "<p class=\"hint\">Pip has a town already. Leave it empty to keep it.</p>";
+    }
+    page += "<h2>Pip's name (optional)</h2><label>What to call Pip<input name=\"name\" maxlength=\"16\" placeholder=\"" +
+            html_escape(pet_name()) + "\"></label>";
+    page += kFormVoice;
+    page += known.key ? "Transcription is set. Leave these empty to keep it, or enter just a new token."
+                      : "You can also add these later.";
+    page += kFormEnd;
+    page += std::string("<script>const place=") + (known.place ? "1" : "0") + ",zone=" + (known.zone ? "1" : "0") +
+            "</script>";
+    page += kFormScript;
+    return send_page(req, page.c_str());
 }
 
 esp_err_t handle_save(httpd_req_t *req)
@@ -192,21 +218,36 @@ esp_err_t handle_save(httpd_req_t *req)
     }
     if (problem == nullptr) {
         char address[96] = "";
+        char name[80] = "";
+        char choice[4] = "";
         const bool fits = optional_field(body, "ssid", entered.wifi.ssid, sizeof(entered.wifi.ssid)) &&
                           optional_field(body, "pass", entered.wifi.password, sizeof(entered.wifi.password)) &&
                           optional_field(body, "service", address, sizeof(address)) &&
-                          optional_field(body, "key", entered.key, sizeof(entered.key));
+                          optional_field(body, "key", entered.key, sizeof(entered.key)) &&
+                          optional_field(body, "place", entered.place, sizeof(entered.place)) &&
+                          optional_field(body, "name", name, sizeof(name));
+        entered.units_changed = units_changed(body, entered.fahrenheit);
+        // The zone comes from the page's script, not from the person: one Pip
+        // can't use is left out rather than reported.
+        entered.twelve_hour = form_value(body, "twelve", choice, sizeof(choice)) && choice[0] == '1';
+        if (!form_value(body, "zone", entered.zone_name, sizeof(entered.zone_name)) ||
+            !form_value(body, "rule", entered.zone_rule, sizeof(entered.zone_rule)) ||
+            !check_zone(entered.zone_name, entered.zone_rule)) {
+            entered.zone_name[0] = '\0';
+            entered.zone_rule[0] = '\0';
+        }
         tidy_key(entered.key);
         bool wifi_saved = false;
         {
             Lock lock;
-            wifi_saved = s_wifi_saved;
+            wifi_saved = s_known.wifi;
         }
         const bool keep_wifi = entered.wifi.ssid[0] == '\0' && entered.wifi.password[0] == '\0' && wifi_saved;
         if (!fits) {
             problem = "One of the fields is too long.";
-        } else if (keep_wifi && address[0] == '\0' && entered.key[0] == '\0') {
-            problem = "Enter a Wi-Fi network, or the transcription details.";
+        } else if (keep_wifi && address[0] == '\0' && entered.key[0] == '\0' && entered.place[0] == '\0' &&
+                   name[0] == '\0' && !entered.units_changed) {
+            problem = "Enter a Wi-Fi network, or something else to change.";
         } else if (!keep_wifi) {
             problem = check_wifi(entered.wifi.ssid, entered.wifi.password);
         }
@@ -216,6 +257,9 @@ esp_err_t handle_save(httpd_req_t *req)
         if (problem == nullptr) {
             const bool openai = entered.service[0] == '\0' && std::strncmp(entered.key, "sk-", 3) == 0;
             problem = check_key(entered.key, openai);
+        }
+        if (problem == nullptr && name[0] != '\0') {
+            problem = page_set_name(name);  // needs no Wi-Fi: Pip takes it at once
         }
         wipe(address, sizeof(address));
     }
@@ -242,31 +286,32 @@ esp_err_t handle_save(httpd_req_t *req)
 
 esp_err_t handle_status(httpd_req_t *req)
 {
-    char page[400];
+    std::string page;
     bool refresh = false;
     {
         Lock lock;
+        // The detail can hold a town's name from the place search: escape it.
         switch (s_phase) {
         case SetupPhase::Waiting:
-            std::snprintf(page, sizeof(page), "<p>Nothing entered yet.</p><p><a href=\"/\">Enter the details</a></p>");
+            page = "<p>Nothing entered yet.</p><p><a href=\"/\">Enter the details</a></p>";
             break;
         case SetupPhase::Connecting:
-            std::snprintf(page, sizeof(page), "<p>Connecting to your Wi-Fi&hellip;</p>");
+            page = "<p>Connecting to your Wi-Fi&hellip;</p>";
             refresh = true;
             break;
         case SetupPhase::Connected:
-            std::snprintf(page, sizeof(page),
-                          "<p><b>%s</b></p>%s%s%s<p>Pip turns this network off in a minute. You can close this "
-                          "page.</p>",
-                          s_detail, s_hint[0] != '\0' ? "<p>Key set, ends in " : "", s_hint,
-                          s_hint[0] != '\0' ? ".</p>" : "");
+            page = "<p><b>" + html_escape(s_detail) + "</b></p>";
+            if (s_key_saved) {
+                page += "<p>Your transcription token is saved.</p>";
+            }
+            page += "<p>Pip turns this network off in a minute. You can close this page.</p>";
             break;
         case SetupPhase::Failed:
-            std::snprintf(page, sizeof(page), "<p>%s</p><p><a href=\"/\">Try again</a></p>", s_detail);
+            page = "<p>" + html_escape(s_detail) + "</p><p><a href=\"/\">Try again</a></p>";
             break;
         }
     }
-    return send_page(req, page, refresh);
+    return send_page(req, page.c_str(), refresh);
 }
 
 // Everything else, including phones' connectivity checks, goes to the page.
@@ -322,58 +367,43 @@ void dns_task(void *)
 
 }  // namespace
 
-void portal_open(const char *pin, bool key_saved, bool wifi_saved)
+bool portal_open(const char *pin, const SetupKnown &known)
 {
     if (s_lock == nullptr) {
         s_lock = xSemaphoreCreateMutex();
     }
     {
         Lock lock;
-        std::snprintf(s_pin, sizeof(s_pin), "%s", pin);
-        s_bad_pins = 0;
-        s_pin_reset = false;
-        s_key_saved = key_saved;
-        s_wifi_saved = wifi_saved;
+        s_pin.open(pin);
+        s_known = known;
         s_phase = SetupPhase::Waiting;
         s_detail[0] = '\0';
-        s_hint[0] = '\0';
+        s_key_saved = false;
         s_submitted = false;
     }
-    // Phones probe for internet every few seconds; each probe is a "not found"
-    // warning from the server before it reaches the redirect.
-    esp_log_level_set("httpd_uri", ESP_LOG_ERROR);
-    esp_log_level_set("httpd_txrx", ESP_LOG_ERROR);
-    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.stack_size = 8192;
-    config.lru_purge_enable = true;
-    ESP_ERROR_CHECK(httpd_start(&s_server, &config));
-    const struct {
-        const char *uri;
-        httpd_method_t method;
-        esp_err_t (*handler)(httpd_req_t *);
-    } routes[] = {
+    static constexpr ServerRoute kRoutes[] = {
         {"/", HTTP_GET, handle_form},
         {"/save", HTTP_POST, handle_save},
         {"/status", HTTP_GET, handle_status},
     };
-    for (const auto &route : routes) {
-        httpd_uri_t uri = {};
-        uri.uri = route.uri;
-        uri.method = route.method;
-        uri.handler = route.handler;
-        ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &uri));
+    // Pip is on the home network too while it tries the details. This page has
+    // no sign-in, so only the hotspot's phones get it (review finding 13).
+    if (!server_start(s_server, kRoutes, std::size(kRoutes), true)) {
+        Lock lock;
+        s_pin.close();
+        return false;
     }
     httpd_register_err_handler(s_server, HTTPD_404_NOT_FOUND, handle_missing);
     s_dns_stop = false;
-    xTaskCreate(dns_task, "dns", 3072, nullptr, 4, &s_dns_task);
+    if (xTaskCreate(dns_task, "dns", 3072, nullptr, 4, &s_dns_task) != pdPASS) {
+        ESP_LOGW(kTag, "setup: no captive DNS; the page still opens at its address");
+    }
+    return true;
 }
 
 void portal_close()
 {
-    if (s_server != nullptr) {
-        httpd_stop(s_server);
-        s_server = nullptr;
-    }
+    server_stop(s_server);
     s_dns_stop = true;
     for (int i = 0; i < 20 && s_dns_task != nullptr; ++i) {
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -381,17 +411,23 @@ void portal_close()
     Lock lock;
     wipe(&s_pending, sizeof(s_pending));
     s_submitted = false;
-    s_pin[0] = '\0';
+    s_pin.close();
 }
 
-void portal_set_phase(SetupPhase phase, const char *detail, const char *key_hint)
+void portal_set_known(const SetupKnown &known)
+{
+    Lock lock;
+    s_known = known;
+}
+
+void portal_set_phase(SetupPhase phase, const char *detail, bool key_saved)
 {
     Lock lock;
     s_phase = phase;
     std::snprintf(s_detail, sizeof(s_detail), "%s", detail);
-    std::snprintf(s_hint, sizeof(s_hint), "%s", key_hint != nullptr ? key_hint : "");
-    if (key_hint != nullptr && key_hint[0] != '\0') {
-        s_key_saved = true;
+    s_key_saved = key_saved;
+    if (key_saved) {
+        s_known.key = true;
     }
 }
 
@@ -410,15 +446,13 @@ bool portal_take(Submission &out)
 bool portal_take_pin_reset()
 {
     Lock lock;
-    const bool reset = s_pin_reset;
-    s_pin_reset = false;
-    return reset;
+    return s_pin.take_used_up();
 }
 
 void portal_set_pin(const char *pin)
 {
     Lock lock;
-    std::snprintf(s_pin, sizeof(s_pin), "%s", pin);
+    s_pin.renew(pin);
 }
 
 }  // namespace pip::net

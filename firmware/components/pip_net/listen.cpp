@@ -16,6 +16,17 @@ bool group_address(const uint8_t *address)
     return (address[0] & 1) != 0;
 }
 
+// FNV-1a. Two of a session's networks sharing one would only make its count
+// one too low.
+uint32_t address_hash(const uint8_t *address)
+{
+    uint32_t hash = 2166136261u;
+    for (int i = 0; i < 6; ++i) {
+        hash = (hash ^ address[i]) * 16777619u;
+    }
+    return hash;
+}
+
 int bits(uint8_t value)
 {
     int n = 0;
@@ -72,7 +83,8 @@ void ListenTally::reset()
 {
     // Field by field: a whole new tally would be a 5 KB temporary on the stack.
     count_ = 0;
-    overflow_ = forgotten_ = frames_ = deauth_ = disassoc_ = eapol_ = events_ = 0;
+    forgotten_count_ = 0;
+    overflow_ = frames_ = deauth_ = disassoc_ = eapol_ = events_ = 0;
     handshakes_ = bursts_ = 0;
     for (int c = 0; c < kChannelSlots; ++c) {
         dwell_frames_[c] = rate_x16_[c] = 0;
@@ -88,6 +100,11 @@ ListenTally::Entry *ListenTally::find(const uint8_t bssid[6])
         }
     }
     return nullptr;
+}
+
+bool ListenTally::was_forgotten(const uint8_t bssid[6]) const
+{
+    return std::find(forgotten_, forgotten_ + forgotten_count_, address_hash(bssid)) != forgotten_ + forgotten_count_;
 }
 
 ListenTally::Entry *ListenTally::claim(const uint8_t bssid[6], int channel, int rssi, uint32_t now_ms)
@@ -110,11 +127,13 @@ ListenTally::Entry *ListenTally::claim(const uint8_t bssid[6], int channel, int 
                 ++overflow_;
                 return nullptr;
             }
-            if (entry->beaconing) {
-                ++forgotten_;
+            if (entry->beaconing && !entry->returned && forgotten_count_ < kMaxForgotten) {
+                forgotten_[forgotten_count_++] = address_hash(entry->bssid);
             }
         }
         *entry = Entry();
+        entry->key = ++last_key_;
+        entry->returned = was_forgotten(bssid);
         std::memcpy(entry->bssid, bssid, 6);
         entry->channel = static_cast<uint8_t>(channel > 0 && channel < kChannelSlots ? channel : 0);
         entry->rssi = static_cast<int8_t>(std::clamp(rssi, -128, 127));
@@ -281,11 +300,11 @@ void ListenTally::dwell_done(int channel, uint32_t ms)
 
 uint16_t ListenTally::networks() const
 {
-    uint32_t n = forgotten_;
+    int n = forgotten_count_;
     for (int i = 0; i < count_; ++i) {
-        n += entries_[i].beaconing ? 1 : 0;
+        n += entries_[i].beaconing && !entries_[i].returned ? 1 : 0;
     }
-    return static_cast<uint16_t>(std::min<uint32_t>(n, 0xFFFF));
+    return static_cast<uint16_t>(n);
 }
 
 int ListenTally::select_notable(const Entry *out[kMaxNetworks]) const
@@ -318,15 +337,15 @@ int ListenTally::select_notable(const Entry *out[kMaxNetworks]) const
     return n;
 }
 
-int ListenTally::notable_bssids(uint8_t out[][6], int max) const
+bool ListenTally::bssid_of(uint32_t key, uint8_t out[6]) const
 {
-    const Entry *notable[kMaxNetworks];
-    const int n = select_notable(notable);
-    const int give = std::min(n, max);
-    for (int i = 0; i < give; ++i) {
-        std::memcpy(out[i], notable[i]->bssid, 6);
+    for (int i = 0; i < count_ && key != 0; ++i) {
+        if (entries_[i].key == key) {
+            std::memcpy(out, entries_[i].bssid, 6);
+            return true;
+        }
     }
-    return give;
+    return false;
 }
 
 int ListenTally::beaconing_bssids(uint8_t out[][6], int max) const
@@ -367,6 +386,7 @@ void ListenTally::fill(Listening &out) const
         const Entry &e = *notable[i];
         NotableNetwork &to = out.notable[i];
         to = NotableNetwork();
+        to.key = e.key;
         std::memcpy(to.ssid, e.ssid, sizeof(to.ssid));
         to.channel = e.channel;
         to.rssi = e.rssi;

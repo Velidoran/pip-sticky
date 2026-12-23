@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "internal.h"
+#include "zone_script.h"
 #include "mdns.h"
 #include "pip/net/net.h"
 #include "pip/net/wire.h"
@@ -34,11 +36,9 @@ namespace pip::net {
 namespace {
 
 constexpr char kTag[] = "net";
-constexpr int kMaxBadPins = 5;
 constexpr size_t kMaxEditBody = 12 * 1024;
 constexpr int64_t kSessionIdleUs = 30 * 60 * 1000000LL;
 constexpr uint32_t kPlaceWaitMs = 25000;  // a place search plus a weather fetch
-constexpr size_t kMaxBackupBody = 512 * 1024;
 constexpr size_t kMinFirmware = 64 * 1024;
 constexpr size_t kMaxDrain = 8 * 1024 * 1024;  // read a refused image to its end, so the page sees why
 constexpr int kRecvWaits = 6;                   // receive timeouts in a row before giving up (~30 s)
@@ -48,9 +48,7 @@ constexpr size_t kPictureBytes = 96016;         // a .p2b: pip/gfx/picture.h
 SemaphoreHandle_t s_lock = nullptr;
 httpd_handle_t s_server = nullptr;
 PageHooks s_hooks;
-char s_pin[8] = "";
-int s_bad_pins = 0;
-bool s_pin_reset = false;
+PinGuard s_pin;
 char s_token[33] = "";  // empty: no session
 int64_t s_token_used_us = 0;
 volatile int64_t s_last_use_us = 0;
@@ -66,13 +64,17 @@ constexpr char kPage[] = R"PAGE(<!doctype html><html><head><meta charset="utf-8"
 body{font-family:system-ui,sans-serif;max-width:40em;margin:0 auto;padding:1em;line-height:1.4}
 h1{font-size:1.4em;margin:.2em 0}section{border:2px solid #000;border-radius:12px;padding:.6em .8em;margin:1em 0}
 input,textarea,button{font:inherit}input[type=text],textarea{width:100%;box-sizing:border-box;padding:.35em}
-.row{display:flex;gap:.5em;align-items:center;margin:.3em 0}.row input[type=text]{flex:1}
+.row{display:flex;gap:.5em;align-items:center;margin:.3em 0}.row input[type=text]{flex:1}.row select,.row input[type=file]{min-width:0}#bdday{flex-shrink:0}.row input[type=file]{flex:1}
 .done input[type=text]{text-decoration:line-through;color:#555}.title{font-weight:bold}
 button{padding:.35em .8em}input[type=checkbox]{width:1.4em;height:1.4em}#msg{min-height:1.4em}
 small{display:block;margin-top:.4em}select{font:inherit;padding:.3em}.grow{flex:1;min-width:0;overflow-wrap:anywhere}
 </style></head><body><h1>Pip</h1><p id="msg"></p>
 <form id="login" hidden><label>PIN on Pip's screen <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off"></label> <button>Open</button></form>
-<div id="main" hidden><section><b>Weather place:</b> <span id="place">not set</span>
+<div id="main" hidden><h2>Notes and lists</h2><div class="row"><button id="newlist">New list</button><button id="newnote">New note</button><button id="refresh">Refresh</button></div><div id="entries"></div>
+<h2>Settings and files</h2>
+<section><b>Pip's name:</b> <span id="name"></span>
+<div class="row"><input id="newname" type="text" maxlength="16" placeholder="A new name" autocomplete="off"><button id="setname">Save</button></div></section>
+<section><b>Weather place:</b> <span id="place">not set</span>
 <div class="row"><input id="query" type="text" placeholder="Town or postal code" maxlength="60"><select id="units"><option value="c">&deg;C</option><option value="f">&deg;F</option></select><button id="setplace">Save</button></div>
 <small>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0)</small></section>
 <section><b>Time zone:</b> <span id="zone">not set</span>
@@ -101,7 +103,7 @@ small{display:block;margin-top:.4em}select{font:inherit;padding:.3em}.grow{flex:
 <section><b>Firmware:</b> <span id="fw"></span>
 <div class="row"><input id="fwfile" type="file" accept=".bin"><button id="install">Install</button></div>
 <small>A <code>pip_firmware.bin</code> from a build. If it doesn't start properly, Pip goes back to the firmware it runs now.</small></section>
-<h2>Notes and lists</h2><div class="row"><button id="newlist">New list</button><button id="newnote">New note</button><button id="refresh">Refresh</button></div><div id="entries"></div></div>
+</div>
 <script>
 let token=sessionStorage.getItem('pip')||'',seq=-1;
 const $=id=>document.getElementById(id),msg=t=>{$('msg').textContent=t||''};
@@ -135,23 +137,13 @@ function render(book){seq=book.seq;const box=$('entries');box.replaceChildren();
    const row=el('div',{className:'row'},ab);
    if(e.items.some(i=>i.done)){const cl=el('button',{textContent:'Clear ticked'});cl.onclick=()=>edit({op:'clear_done',entry:e.id});row.append(cl)}
    s.append(add,row)}
+  const pinned=book.pinned==e.id,pin=el('button',{textContent:pinned?'Unpin':'Show while Pip sleeps'});
+  pin.onclick=async()=>{await edit({op:pinned?'unpin':'pin',entry:e.id});setTimeout(loadPics,1500)};
+  s.append(el('div',{className:'row'},pin,el('span',{textContent:pinned?'Pinned: on Pip\'s screen while it sleeps.':''})));
   box.append(s)}
  if(!book.entries.length)box.append(el('p',{textContent:'Nothing yet. Start with a new list or note.'}))}
 async function load(quiet){try{const b=await call('/api/notes');if(b.seq!=seq)render(b);if(!quiet)msg('')}catch(x){msg(x.message)}}
-function phoneZone(){
- const y=new Date().getFullYear(),day=864e5,off=t=>-new Date(t).getTimezoneOffset(),tr=[];
- const hm=(m,neg)=>{const a=Math.abs(m);return(neg?(m>0?'-':'+'):'')+Math.floor(a/60)+(a%60?':'+String(a%60).padStart(2,'0'):'')};
- let prev=off(Date.UTC(y,0,1));
- for(let t=Date.UTC(y,0,1)+day;t<=Date.UTC(y+1,0,1);t+=day){const o=off(t);if(o==prev)continue;
-  let lo=t-day,hi=t;while(hi-lo>6e4){const m=lo+Math.floor((hi-lo)/12e4)*6e4;if(off(m)==prev)lo=m;else hi=m}
-  tr.push({at:hi,from:prev,to:o});prev=o}
- const when=x=>{const d=new Date(x.at+x.from*6e4),mo=d.getUTCMonth()+1,dom=d.getUTCDate(),len=new Date(Date.UTC(y,mo,0)).getUTCDate();
-  return 'M'+mo+'.'+(dom+7>len?5:Math.ceil(dom/7))+'.'+d.getUTCDay()+'/'+hm(d.getUTCHours()*60+d.getUTCMinutes(),false)};
- const up=tr.find(x=>x.to>x.from),down=tr.find(x=>x.to<x.from);
- const rule=tr.length==2&&up&&down?'STD'+hm(down.to,true)+'DST'+hm(up.to,true)+','+when(up)+','+when(down):'STD'+hm(off(Date.now()),true);
- const hc=new Intl.DateTimeFormat([],{hour:'numeric'}).resolvedOptions().hourCycle;
- return{name:Intl.DateTimeFormat().resolvedOptions().timeZone||'Local',rule,twelve_hour:hc?hc=='h12'||hc=='h11':/[ap]m/i.test(new Date(2020,0,1,13).toLocaleTimeString())}}
-function showZone(p){$('zone').textContent=p.zone?p.zone+(p.twelve_hour?', 12-hour clock':', 24-hour clock'):'not set';
+)PAGE" PIP_PHONE_ZONE_JS R"PAGE(function showZone(p){$('zone').textContent=p.zone?p.zone+(p.twelve_hour?', 12-hour clock':', 24-hour clock'):'not set';
  try{$('phonezone').textContent='This phone: '+phoneZone().name}catch(x){$('phonezone').textContent='This browser didn\'t tell its time zone: '+x.message}}
 async function setZone(first){try{const z=phoneZone(),p=await call('/api/zone',z);showZone(p);
  msg((first?'Pip didn\'t know the time zone, so it now uses this phone\'s: ':'Saved. Pip now uses ')+p.zone+'.')}catch(x){msg(x.message)}}
@@ -286,7 +278,7 @@ $('sendpic').onclick=async()=>{if(!picLevels)return;const W=picW(),H=picH(),out=
   msg('It\'s on Pip as '+j.saved.slice(0,-4)+'. See it in Pip\'s Tools, Images.');$('conv').hidden=true;$('picfile').value='';picImg=null;loadPics()}
  catch(x){msg(x.message)}};
 const restarting='Pip is restarting. To use this page again, open it from Pip.';
-async function loadInfo(){try{const i=await call('/api/info');$('fw').textContent=i.firmware+', built '+i.built}catch(x){}}
+async function loadInfo(){try{const i=await call('/api/info');$('fw').textContent=i.firmware+', built '+i.built;$('name').textContent=i.name}catch(x){}}
 $('backup').onclick=async()=>{msg('Making a backup\u2026');
  try{const r=await fetch('/api/backup',{headers:{'X-Pip-Token':token}});
   if(r.status==401){signedOut();throw new Error('Enter the PIN from Pip\'s screen again.')}
@@ -305,6 +297,8 @@ $('install').onclick=()=>{const f=$('fwfile').files[0];if(!f){msg('Choose a .bin
   else if(x.status==401){signedOut();msg('Enter the PIN from Pip\'s screen again.')}
   else msg(j.error||'Pip refused that file.')};
  x.onerror=()=>msg('The upload stopped. Nothing changed on Pip.');x.send(f);msg('Sending\u2026')};
+$('setname').onclick=async()=>{const n=$('newname').value.trim();if(!n){msg('Type a name first.');return}
+ try{const r=await call('/api/name',{name:n});$('name').textContent=r.name;$('newname').value='';msg('Saved. Pip answers to '+r.name+' now.')}catch(x){msg(x.message)}};
 $('setplace').onclick=async()=>{msg('Looking that up\u2026');
  try{const p=await call('/api/place',{query:$('query').value.trim(),fahrenheit:$('units').value=='f'});
   $('place').textContent=p.place;$('query').value='';msg('Saved. Pip shows the weather for '+p.place+'.')}catch(x){msg(x.message)}};
@@ -337,9 +331,7 @@ esp_err_t send_json(httpd_req_t *req, const char *status, const std::string &jso
 
 esp_err_t send_error(httpd_req_t *req, const char *status, const char *message)
 {
-    char body[200];
-    std::snprintf(body, sizeof(body), "{\"error\":\"%s\"}", message);  // messages are ours: no quotes in them
-    return send_json(req, status, body);
+    return send_json(req, status, error_json(message));  // some hold a list's title
 }
 
 // Reads a request body of at most `limit` bytes into `out`.
@@ -349,18 +341,7 @@ bool read_body(httpd_req_t *req, size_t limit, std::string &out)
         return false;
     }
     out.resize(req->content_len);
-    size_t got = 0;
-    while (got < req->content_len) {
-        const int n = httpd_req_recv(req, out.data() + got, req->content_len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        }
-        if (n <= 0) {
-            return false;
-        }
-        got += n;
-    }
-    return true;
+    return server_read_body(req, out.data());
 }
 
 bool same(const char *a, const char *b, size_t length)
@@ -390,12 +371,12 @@ bool authorised(httpd_req_t *req)
         return false;
     }
     s_token_used_us = now;
+    s_last_use_us = now;  // only signed-in requests keep the page open
     return true;
 }
 
 esp_err_t handle_page(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     common_headers(req);
     httpd_resp_set_hdr(req, "Content-Security-Policy",
                        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -406,7 +387,6 @@ esp_err_t handle_page(httpd_req_t *req)
 
 esp_err_t handle_login(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     std::string body;
     if (!read_body(req, 256, body)) {
         return send_error(req, "400 Bad Request", "That didn't arrive in one piece.");
@@ -424,34 +404,43 @@ esp_err_t handle_login(httpd_req_t *req)
             }
         }
     }
-    Lock lock;
-    if (s_pin[0] == '\0' || std::strlen(pin) != 6 || !same(pin, s_pin, 6)) {
-        if (++s_bad_pins >= kMaxBadPins) {
-            s_bad_pins = 0;
-            s_pin_reset = true;  // the service shows a new PIN
-            ESP_LOGW(kTag, "phone page: %d wrong PINs; a new PIN goes on the screen", kMaxBadPins);
-            return send_error(req, "403 Forbidden", "Too many wrong PINs. Pip shows a new one now.");
+    // The answer goes out after the lock is let go: a slow phone mustn't hold
+    // up the network task (review finding 19, 2026-12-22).
+    const char *refused = nullptr;
+    std::string reply;
+    {
+        Lock lock;
+        switch (s_pin.check(pin)) {
+        case PinGuard::Answer::Right: {
+            uint8_t random[16];
+            esp_fill_random(random, sizeof(random));
+            for (size_t i = 0; i < sizeof(random); ++i) {
+                std::snprintf(s_token + 2 * i, 3, "%02x", random[i]);
+            }
+            s_token_used_us = esp_timer_get_time();
+            s_last_use_us = s_token_used_us;
+            reply = std::string("{\"token\":\"") + s_token + "\"}";
+            break;
         }
-        ESP_LOGW(kTag, "phone page: wrong PIN");
-        return send_error(req, "403 Forbidden", "Wrong PIN. Check Pip's screen.");
+        case PinGuard::Answer::Wrong:
+            refused = "Wrong PIN. Check Pip's screen.";
+            break;
+        case PinGuard::Answer::UsedUp:
+            refused = s_pin.locked() ? "Too many wrong PINs. Pip closed this page."
+                                     : "Too many wrong PINs. Pip shows a new one now.";
+            break;
+        }
     }
-    s_bad_pins = 0;
-    uint8_t random[16];
-    esp_fill_random(random, sizeof(random));
-    for (size_t i = 0; i < sizeof(random); ++i) {
-        std::snprintf(s_token + 2 * i, 3, "%02x", random[i]);
+    if (refused != nullptr) {
+        ESP_LOGW(kTag, "phone page: a PIN refused");
+        return send_error(req, "403 Forbidden", refused);
     }
-    s_token_used_us = esp_timer_get_time();
     ESP_LOGI(kTag, "phone page: signed in");
-    std::string reply = "{\"token\":\"";
-    reply += s_token;
-    reply += "\"}";
     return send_json(req, "200 OK", reply);
 }
 
 esp_err_t handle_notes(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -464,7 +453,6 @@ esp_err_t handle_notes(httpd_req_t *req)
 
 esp_err_t handle_edit(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -482,7 +470,6 @@ esp_err_t handle_edit(httpd_req_t *req)
 
 esp_err_t handle_place_get(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -504,7 +491,6 @@ esp_err_t handle_place_get(httpd_req_t *req)
 // {"query":"Springfield","fahrenheit":true}; an empty query changes the units only.
 esp_err_t handle_place_set(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -542,7 +528,6 @@ esp_err_t handle_place_set(httpd_req_t *req)
 // worked out by the page from the phone's own zone.
 esp_err_t handle_zone_set(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -574,7 +559,6 @@ esp_err_t handle_zone_set(httpd_req_t *req)
 // {"month":11,"day":19}, or {"month":0,"day":0} to clear it (plan §3.11).
 esp_err_t handle_birthday_set(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -602,9 +586,34 @@ esp_err_t handle_birthday_set(httpd_req_t *req)
     return send_json(req, "200 OK", json);
 }
 
+// {"name":"Mochi"}: what to call Pip (plan §3.17).
+esp_err_t handle_name_set(httpd_req_t *req)
+{
+    if (!authorised(req)) {
+        return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
+    }
+    std::string body;
+    if (!read_body(req, 256, body)) {
+        return send_error(req, "400 Bad Request", "That didn't arrive in one piece.");
+    }
+    cJSON *root = cJSON_ParseWithLength(body.data(), body.size());
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name");
+    const char *problem = cJSON_IsString(name) ? page_set_name(name->valuestring) : "Type a name first.";
+    cJSON_Delete(root);
+    if (problem != nullptr) {
+        return send_error(req, "400 Bad Request", problem);
+    }
+    cJSON *reply = cJSON_CreateObject();
+    cJSON_AddStringToObject(reply, "name", pet_name().c_str());
+    char *reply_text = cJSON_PrintUnformatted(reply);
+    const std::string json = reply_text != nullptr ? reply_text : "{}";
+    cJSON_free(reply_text);
+    cJSON_Delete(reply);
+    return send_json(req, "200 OK", json);
+}
+
 esp_err_t handle_info(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -612,6 +621,7 @@ esp_err_t handle_info(httpd_req_t *req)
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "firmware", app->version);
     cJSON_AddStringToObject(root, "built", (std::string(app->date) + " " + app->time).c_str());
+    cJSON_AddStringToObject(root, "name", pet_name().c_str());
     char *text = cJSON_PrintUnformatted(root);
     const std::string json = text != nullptr ? text : "{}";
     cJSON_free(text);
@@ -621,7 +631,6 @@ esp_err_t handle_info(httpd_req_t *req)
 
 esp_err_t handle_backup(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -636,12 +645,11 @@ esp_err_t handle_backup(httpd_req_t *req)
 
 esp_err_t handle_restore(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
     std::string body;
-    if (!read_body(req, kMaxBackupBody, body)) {
+    if (!read_body(req, kMaxBackupBytes, body)) {
         return send_error(req, "400 Bad Request", "That file is too big for a backup, or didn't arrive in one piece.");
     }
     std::string problem;
@@ -653,17 +661,35 @@ esp_err_t handle_restore(httpd_req_t *req)
 
 esp_err_t handle_voice_list(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
     return send_json(req, "200 OK", s_hooks.voice_list != nullptr ? s_hooks.voice_list() : "[]");
 }
 
+// Streams a file from the card and closes it. Between pieces it gives up when
+// the page closes, so Pip can sleep in the middle of a long download (review
+// finding 17, 2026-12-22). A file cut short ends the connection, so the browser
+// doesn't take it for the whole one.
+esp_err_t send_file(httpd_req_t *req, FILE *file)
+{
+    std::vector<char> chunk(4096);
+    esp_err_t result = ESP_OK;
+    size_t n = 0;
+    while (result == ESP_OK && (n = std::fread(chunk.data(), 1, chunk.size(), file)) > 0) {
+        result = server_closing() ? ESP_FAIL : httpd_resp_send_chunk(req, chunk.data(), static_cast<ssize_t>(n));
+        s_last_use_us = esp_timer_get_time();
+    }
+    if (std::ferror(file) != 0) {
+        result = ESP_FAIL;
+    }
+    std::fclose(file);
+    return result == ESP_OK ? httpd_resp_send_chunk(req, nullptr, 0) : result;
+}
+
 // GET /api/voice/file?name=v1793978193.wav: the WAV, streamed from the card.
 esp_err_t handle_voice_file(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -678,21 +704,12 @@ esp_err_t handle_voice_file(httpd_req_t *req)
     }
     common_headers(req);
     httpd_resp_set_type(req, "audio/wav");
-    std::vector<char> chunk(4096);
-    esp_err_t result = ESP_OK;
-    size_t n = 0;
-    while (result == ESP_OK && (n = std::fread(chunk.data(), 1, chunk.size(), file)) > 0) {
-        result = httpd_resp_send_chunk(req, chunk.data(), static_cast<ssize_t>(n));
-        s_last_use_us = esp_timer_get_time();
-    }
-    std::fclose(file);
-    return result == ESP_OK ? httpd_resp_send_chunk(req, nullptr, 0) : result;
+    return send_file(req, file);
 }
 
 // {"name":"v1793978193.wav"}
 esp_err_t handle_voice_delete(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -713,7 +730,6 @@ esp_err_t handle_voice_delete(httpd_req_t *req)
 // POST /api/voice/note {"name":...}: a transcribed note's text into Notes.
 esp_err_t handle_voice_note(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -735,7 +751,6 @@ esp_err_t handle_voice_note(httpd_req_t *req)
 // note's items, as the page edited them, onto a list in Notes.
 esp_err_t handle_voice_add(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -781,7 +796,6 @@ int receive(httpd_req_t *req, uint8_t *into, size_t size)
 
 esp_err_t handle_books(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -816,7 +830,6 @@ int receive_book(void *context, uint8_t *into, size_t room)
 // POST /api/books/upload?name=Moby%20Dick.epub with the file as the body.
 esp_err_t handle_book_upload(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -859,7 +872,6 @@ esp_err_t handle_book_upload(httpd_req_t *req)
 // {"name":"pg2701-images-3.epub"}
 esp_err_t handle_book_delete(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -882,7 +894,6 @@ esp_err_t handle_book_delete(httpd_req_t *req)
 // The raw image as the body (pip_firmware.bin from a build).
 esp_err_t handle_firmware(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -955,7 +966,6 @@ esp_err_t handle_firmware(httpd_req_t *req)
 
 esp_err_t handle_pictures(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -969,7 +979,6 @@ esp_err_t handle_pictures(httpd_req_t *req)
 // POST /api/pictures/upload?name=Beach.jpg with the .p2b the page made as the body.
 esp_err_t handle_picture_upload(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -999,7 +1008,6 @@ esp_err_t handle_picture_upload(httpd_req_t *req)
 // GET /api/pictures/file?name=Beach.p2b: the picture's file, for the page to draw.
 esp_err_t handle_picture_file(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -1019,7 +1027,6 @@ esp_err_t handle_picture_file(httpd_req_t *req)
 // {"name":"Beach.p2b"}
 esp_err_t handle_picture_delete(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -1042,7 +1049,6 @@ esp_err_t handle_picture_delete(httpd_req_t *req)
 // {"show":"both","picture":"Beach.p2b"}
 esp_err_t handle_picture_sleep(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -1066,7 +1072,6 @@ esp_err_t handle_picture_sleep(httpd_req_t *req)
 // GET /api/captures: the capture files on the card (name, size, modified time).
 esp_err_t handle_captures_list(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -1076,7 +1081,6 @@ esp_err_t handle_captures_list(httpd_req_t *req)
 // GET /api/captures/file?name=c1793978193-0.pcap: the capture, downloaded.
 esp_err_t handle_capture_file(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -1094,21 +1098,12 @@ esp_err_t handle_capture_file(httpd_req_t *req)
     char disposition[96];
     std::snprintf(disposition, sizeof(disposition), "attachment; filename=\"%s\"", name);
     httpd_resp_set_hdr(req, "Content-Disposition", disposition);
-    std::vector<char> chunk(4096);
-    esp_err_t result = ESP_OK;
-    size_t n = 0;
-    while (result == ESP_OK && (n = std::fread(chunk.data(), 1, chunk.size(), file)) > 0) {
-        result = httpd_resp_send_chunk(req, chunk.data(), static_cast<ssize_t>(n));
-        s_last_use_us = esp_timer_get_time();
-    }
-    std::fclose(file);
-    return result == ESP_OK ? httpd_resp_send_chunk(req, nullptr, 0) : result;
+    return send_file(req, file);
 }
 
 // {"name":"c1793978193-0.pcap"}
 esp_err_t handle_capture_delete(httpd_req_t *req)
 {
-    s_last_use_us = esp_timer_get_time();
     if (!authorised(req)) {
         return send_error(req, "401 Unauthorized", "Sign in with the PIN.");
     }
@@ -1146,31 +1141,18 @@ void editor_set_hooks(const PageHooks &hooks)
     s_hooks = hooks;
 }
 
-void editor_open(const char *pin)
+bool editor_open(const char *pin)
 {
     if (s_lock == nullptr) {
         s_lock = xSemaphoreCreateMutex();
     }
     {
         Lock lock;
-        std::snprintf(s_pin, sizeof(s_pin), "%s", pin);
-        s_bad_pins = 0;
-        s_pin_reset = false;
+        s_pin.open(pin);
         s_token[0] = '\0';
     }
     s_last_use_us = esp_timer_get_time();
-    esp_log_level_set("httpd_uri", ESP_LOG_ERROR);
-    esp_log_level_set("httpd_txrx", ESP_LOG_ERROR);
-    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.stack_size = 8192;
-    config.lru_purge_enable = true;
-    config.max_uri_handlers = 32;  // room for later pages
-    ESP_ERROR_CHECK(httpd_start(&s_server, &config));
-    const struct {
-        const char *uri;
-        httpd_method_t method;
-        esp_err_t (*handler)(httpd_req_t *);
-    } routes[] = {
+    static constexpr ServerRoute kRoutes[] = {
         {"/", HTTP_GET, handle_page},
         {"/api/login", HTTP_POST, handle_login},
         {"/api/notes", HTTP_GET, handle_notes},
@@ -1179,6 +1161,7 @@ void editor_open(const char *pin)
         {"/api/place", HTTP_POST, handle_place_set},
         {"/api/zone", HTTP_POST, handle_zone_set},
         {"/api/birthday", HTTP_POST, handle_birthday_set},
+        {"/api/name", HTTP_POST, handle_name_set},
         {"/api/info", HTTP_GET, handle_info},
         {"/api/backup", HTTP_GET, handle_backup},
         {"/api/restore", HTTP_POST, handle_restore},
@@ -1200,43 +1183,43 @@ void editor_open(const char *pin)
         {"/api/captures/file", HTTP_GET, handle_capture_file},
         {"/api/captures/delete", HTTP_POST, handle_capture_delete},
     };
-    for (const auto &route : routes) {
-        httpd_uri_t uri = {};
-        uri.uri = route.uri;
-        uri.method = route.method;
-        uri.handler = route.handler;
-        ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &uri));
+    if (!server_start(s_server, kRoutes, std::size(kRoutes))) {
+        Lock lock;
+        s_pin.close();
+        return false;
     }
     start_mdns();
+    return true;
 }
 
 void editor_close()
 {
-    if (s_server != nullptr) {
-        httpd_stop(s_server);
-        s_server = nullptr;
-    }
+    server_stop(s_server);
     if (s_mdns) {
         mdns_free();
         s_mdns = false;
     }
     Lock lock;
     wipe(s_token, sizeof(s_token));
-    s_pin[0] = '\0';
+    s_pin.close();
 }
 
 bool editor_take_pin_reset()
 {
     Lock lock;
-    const bool reset = s_pin_reset;
-    s_pin_reset = false;
-    return reset;
+    return s_pin.take_used_up();
 }
 
 void editor_set_pin(const char *pin)
 {
     Lock lock;
-    std::snprintf(s_pin, sizeof(s_pin), "%s", pin);  // an open session stays open
+    s_pin.renew(pin);  // an open session stays open
+}
+
+bool editor_locked()
+{
+    Lock lock;
+    return s_pin.locked();
 }
 
 int64_t editor_last_use_us()

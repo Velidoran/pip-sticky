@@ -19,6 +19,7 @@ inline constexpr int kTargetNotesClear = 524;  // clear ticked items (asks first
 inline constexpr int kTargetNotesClearYes = 525;
 inline constexpr int kTargetNotesClearNo = 526;
 inline constexpr int kTargetNotesVoice = 527;  // the voice notes
+inline constexpr int kTargetNotesPin = 528;    // pin the open list or note to the sleep screen, or unpin it
 
 // The Notes tool: the index of lists and notes (newest first), a list with
 // tick boxes, or a note's text, each in pages. Text arrives from the phone
@@ -59,6 +60,9 @@ private:
     void add_pager(gfx::Canvas &canvas, HitList &targets, int pages, int right, int y);
     int footer_y() const;  // portrait's row of buttons above the tab bar
     int rows_between(int first_row) const;
+    // The Pin button (filled, "Pinned", for the pinned entry) with its right
+    // edge at `right`; returns where the title has to stop.
+    int add_pin(gfx::Canvas &canvas, HitList &targets, const notes::Entry &entry, int right);
 
     notes::Book &book_;
     View view_ = View::Index;

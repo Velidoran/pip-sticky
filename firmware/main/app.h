@@ -125,9 +125,15 @@ constexpr int64_t kHistoryTestWakeS = 60;
 constexpr int64_t kPictureTestWakeS = 120;
 constexpr char kPowerRecord[] = "power.txt";
 #endif
+#ifdef PIP_GLANCE_TEST
+// Every timer wake draws the sleep screen for the day after the last one, so
+// a new day can be seen without waiting for midnight.
+constexpr int64_t kGlanceTestWakeS = 120;
+#endif
 constexpr uint32_t kSaveQuietMs = 5000;      // save once changes have settled...
 constexpr uint32_t kSaveMaxDelayMs = 30000;  // ...but never keep changes unsaved longer than this
-constexpr uint32_t kIdleSleepMs = 3 * 60 * 1000;  // no input this long: sleep
+// With no input Pip sleeps after ScreenPrefs::sleep_minutes (Settings, Sound and
+// sleep: 1, 3 or 10); these are the least it stays on for a book or a game.
 // A game's totals stay on screen through quiet stretches of play.
 constexpr uint32_t kLifeIdleSleepMs = 30 * 60 * 1000;
 // A book's page may take a while to read.
@@ -136,6 +142,7 @@ constexpr int64_t kClockSyncEveryS = 24 * 3600;    // join Wi-Fi to set the cloc
 constexpr uint32_t kNetPollMs = 250;               // status polling while a network job runs
 constexpr uint32_t kNetRequestPollMs = 3000;       // ...and for a while after a request
 constexpr uint32_t kNetShutdownMs = 3000;
+constexpr uint32_t kNetLateMs = 3000;  // more, before the card is unmounted
 
 // Chimes for the end of a focus session and of a break (2.4 kHz is the buzzer's demo tone).
 constexpr bsp::Tone kWorkDoneChime[] = {{1800, 110}, {0, 70}, {2400, 110}, {0, 70}, {3000, 220}};
@@ -143,7 +150,7 @@ constexpr bsp::Tone kBreakDoneChime[] = {{2400, 90}, {0, 110}, {2400, 90}};
 // A life total held for ±10: two quick notes, rising or falling.
 constexpr bsp::Tone kLifeTenUpBeep[] = {{1800, 60}, {2600, 80}};
 constexpr bsp::Tone kLifeTenDownBeep[] = {{2600, 60}, {1800, 80}};
-constexpr uint32_t kSleepMagic = 0x50495032;  // "PIP2" (PIP1 had no picture or power)
+constexpr uint32_t kSleepMagic = 0x50495033;  // "PIP3" (PIP2 had no glance, PIP1 no picture or power)
 
 // The last items a voice note added to a list, so they can be taken back.
 // Under BookLock.
@@ -168,6 +175,7 @@ enum TimerKind : uint32_t {
     kTimerFull = 0,     // wake properly (a focus session's end, test builds)
     kTimerHistory = 1,  // read the indoor history and sleep again
     kTimerPicture = 2,  // that, and the next sleep picture (plan §4.5)
+    kTimerGlance = 3,   // that, and the sleep screen again, for a new day (plan §4.5)
 };
 
 // The sleep picture as Pip fell asleep, for timer wakes that change it
@@ -189,7 +197,7 @@ struct SleepPower {
     int64_t slept_at;        // epoch seconds Pip fell asleep; 0 when unknown
     int32_t remaining;       // the gauge's remaining capacity then (0.1 mAh); -1 when unknown
     uint16_t history_wakes;  // quick wakes since
-    uint16_t picture_wakes;
+    uint16_t picture_wakes;  // wakes that drew the panel: pictures, and new days
 };
 static_assert(sizeof(SleepPower) == 16, "SleepPower has padding");
 
@@ -204,9 +212,11 @@ struct SleepState {
     int64_t focus_due;    // epoch seconds when a running session or break ends; 0 when none
     SleepPicture picture;
     SleepPower power;
+    pip::ui::Glance glance;  // the sleep screen's date, forecast and pin
     pip::env::History history;
 };
-static_assert(sizeof(SleepState) == 24 + sizeof(SleepPicture) + sizeof(SleepPower) + sizeof(pip::env::History),
+static_assert(sizeof(SleepState) == 24 + sizeof(SleepPicture) + sizeof(SleepPower) + sizeof(pip::ui::Glance) +
+                                        sizeof(pip::env::History),
               "SleepState has padding");
 
 // Shared state, defined in app_state.cpp.
@@ -265,6 +275,18 @@ struct VoiceLock {
     ~VoiceLock() { xSemaphoreGive(s_voice_lock); }
 };
 
+// While one lives, plain allocations over a few bytes go to PSRAM: for loading
+// or changing the notes, whose text would otherwise fill the internal RAM that
+// Wi-Fi and Bluetooth need. It holds for every task meanwhile, which only makes
+// theirs a little slower: code that must have internal RAM asks for it by name.
+struct PsramFirst {
+    static constexpr size_t kInternalUpTo = 64;
+    PsramFirst() { heap_caps_malloc_extmem_enable(kInternalUpTo); }
+    ~PsramFirst() { heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); }
+    PsramFirst(const PsramFirst &) = delete;
+    PsramFirst &operator=(const PsramFirst &) = delete;
+};
+
 struct BookLock {
     bool held;
     explicit BookLock(TickType_t wait = portMAX_DELAY) : held(xSemaphoreTake(s_book_lock, wait) == pdTRUE) {}
@@ -300,6 +322,7 @@ bool save_focus();
 void load_focus();
 bool save_pet(const char *reason);
 void load_pet();
+void share_name(pip::pet::Engine &engine, pip::ui::Shell &shell);  // to and from the pages (plan §3.17)
 // Plays an occasion's tune on the buzzer (plan §3.11), in patterns of up to 8 notes.
 void play_holiday_tune(pip::pet::Occasion occasion);
 
@@ -322,7 +345,9 @@ uint32_t arm_wake(int64_t now, int64_t focus_due, uint32_t min_timer_s);
 void history_wake();
 void log_sleep_power(bool storage_ok);
 void picture_wake();
+void glance_wake();
 void show_updating(const char *version);
+[[noreturn]] void ask_about_memory();
 [[noreturn]] void go_to_sleep(pip::ui::Shell &shell, Canvas &canvas, bool storage_ok, const char *why, uint32_t min_timer_s = 0);
 void show_message(pip::ui::Shell &shell, Canvas &canvas, pip::ui::Expression face, const char *title, const char *body);
 [[noreturn]] void restore_backup(pip::ui::Shell &shell, Canvas &canvas, bool storage_ok);
@@ -343,7 +368,10 @@ void load_social();
 void load_encounters();
 void save_encounters();
 uint8_t social_mood();
+void set_visible(bool on);
+void change_identity(bool storage_ok);
 bool ensure_social();
+void rest_social(const pip::ui::Shell &shell);
 void collect_sightings(pip::ui::Shell &shell);
 void collect_greetings(pip::ui::Shell &shell);
 void collect_pwn_sightings(pip::ui::Shell &shell);
@@ -396,6 +424,9 @@ bool web_restore(const std::string &json, std::string &problem);
 void input_task(void *has_touch_arg);
 
 // test_builds.cpp
+#ifdef PIP_COEX_TEST
+void coex_test_tick(const pip::net::Status &status);
+#endif
 #ifdef PIP_HOP_TEST
 void hop_test_tick(const pip::net::Status &status);
 #endif

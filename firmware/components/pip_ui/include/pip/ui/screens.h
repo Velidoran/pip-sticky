@@ -7,6 +7,7 @@
 #include "pip/gfx/gray_image.h"
 #include "pip/state/pet_state.h"
 #include "pip/state/zone.h"
+#include "pip/ui/glance.h"
 #include "pip/ui/hit.h"
 #include "pip/ui/pip_art.h"
 
@@ -30,9 +31,16 @@ inline constexpr int kToolWifi = 8;
 inline constexpr int kToolNearby = 9;
 inline constexpr int kToolCount = 10;
 
+// What each tile says under its name: something worth knowing before opening
+// the tool ("2 lists", "34% read", "18 min left"). An empty line falls back
+// to "Ready"; a tool that isn't there says "Coming soon" and takes no taps.
+struct ToolStatus {
+    bool ready[kToolCount] = {};
+    char line[kToolCount][44] = {};  // room for "Asleep: " and any name
+};
+
 // Ten tools: four across and three down in landscape, two across in portrait.
-void draw_tools_grid(gfx::Canvas &canvas, HitList &targets, bool notes_ready, bool sudoku_ready, bool life_ready,
-                     bool reader_ready, bool images_ready = false);
+void draw_tools_grid(gfx::Canvas &canvas, HitList &targets, const ToolStatus &status);
 
 // Focus screen targets.
 inline constexpr int kTargetFocusLess = 300;
@@ -67,6 +75,11 @@ struct SleepView {
     bool needs_charge = false;
     // What Pip wears to sleep around a holiday (plan §3.11).
     Outfit outfit = Outfit::None;
+    // The date, the day's forecast and the pinned list or note (plan §4.5),
+    // for the date at `now`; nullptr or nothing in it: just asleep. A running
+    // session, or an empty battery, goes first.
+    const Glance *glance = nullptr;
+    int64_t now = 0;
 };
 
 void draw_sleep_screen(gfx::Canvas &canvas, const SleepView &view);
@@ -96,5 +109,7 @@ void draw_plain_cover(gfx::Canvas &canvas, const gfx::Rect &box, const char *tit
 
 // A whole-screen message from Pip (e.g. "Updating...").
 void draw_message_screen(gfx::Canvas &canvas, Expression face, const char *title, const char *body);
+// Pip's memory is there but doesn't open: try again, or start over.
+void draw_memory_screen(gfx::Canvas &canvas);
 
 }  // namespace pip::ui

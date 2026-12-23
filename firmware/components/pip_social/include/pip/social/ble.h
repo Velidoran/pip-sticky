@@ -10,7 +10,7 @@
 //
 // Pip advertises its Stage 1 profile only when discoverable (opt-in). Scanning
 // is windowed: a "look around" runs a short passive scan and gathers the Pip
-// peers it heard. The BLE MAC is a fresh random-static address each boot
+// peers it heard. The BLE MAC is a fresh random-static address each start
 // (privacy); the stable social identity is the 64-bit pip_id in the payload,
 // which the user can reset. Pip never transmits anything but its own profile,
 // and no names, addresses or ids reach the log.
@@ -45,8 +45,11 @@ struct Greeting {
 };
 
 // Bring up NimBLE, register the GATT profile service and set the identity.
-// Returns false if the host doesn't come up. Call once at startup.
+// Returns false if the host doesn't come up. Can be started again after stop().
 bool start(const Config &config);
+// Takes Bluetooth down and gives back its internal RAM, about 37 KB. Anything
+// still running (a look-around, a hello, being Visible) ends first.
+void stop();
 bool ready();
 
 // Opt-in advertising. Updates the advertised mood/flags each call.
@@ -55,10 +58,6 @@ bool discoverable();
 
 // Refresh the advertised profile (e.g. mood changed) without toggling.
 void set_profile(uint8_t mood, uint8_t flags);
-
-// Replace the identity (new random pip_id / seed). Advertising, if on, restarts
-// with the new profile. The caller persists the new values.
-void set_identity(uint64_t pip_id, uint16_t appearance_seed);
 
 // Windowed passive scan. start_scan begins one; it auto-stops after window_ms.
 // scanning() reports whether a window is active. Sightings accumulate (merged

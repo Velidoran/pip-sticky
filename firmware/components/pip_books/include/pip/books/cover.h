@@ -16,7 +16,7 @@ enum class CoverResult : uint8_t { Ok, NoCover, Unsupported, Damaged, TooBig, No
 
 const char *cover_result_name(CoverResult result);
 
-inline constexpr uint32_t kMaxCoverBytes = 8 * 1024 * 1024;
+inline constexpr uint32_t kMaxCoverBytes = 4 * 1024 * 1024;
 
 // The cover picture's file, read whole: the package's own (EPUB 3
 // cover-image, else EPUB 2's <meta name="cover">), else a JPEG or PNG in the

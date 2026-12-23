@@ -23,10 +23,6 @@ namespace {
 portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 ListenTally s_tally;  // fed by the callback, under s_mux
 ListenTally s_copy;   // the service task's copy (5 KB: static, not on its stack)
-// The BSSID behind each notable row of the last snapshot, for a one-network
-// capture. Addresses never leave pip_net, so they live only here.
-uint8_t s_notable_bssid[Listening::kNotable][6];
-int s_notable_count = 0;
 
 // --- Pwnagotchi recognition (plan §4.2, Stage 2) ---------------------------
 // The receive callback (Wi-Fi task) cheaply screens for a Pwnagotchi candidate
@@ -125,6 +121,11 @@ void pwn_record(uint64_t peer_id, const char *name, int8_t rssi)
     taskEXIT_CRITICAL(&s_pwn_mux);
 }
 
+#if defined(PIP_COEX_TEST) && PIP_COEX_TEST == 2
+std::atomic<uint32_t> s_bins[4];  // beacons near and far, other frames near and far
+std::atomic<int> s_noise{0};
+#endif
+
 void receive(void *buffer, wifi_promiscuous_pkt_type_t type)
 {
     if (type != WIFI_PKT_MGMT && type != WIFI_PKT_DATA) {
@@ -136,6 +137,11 @@ void receive(void *buffer, wifi_promiscuous_pkt_type_t type)
         return;
     }
     const size_t length = rx.sig_len - 4;  // the FCS isn't kept
+#if defined(PIP_COEX_TEST) && PIP_COEX_TEST == 2
+    const bool near = rx.rssi > -62;
+    s_bins[(packet->payload[0] == 0x80 ? 0 : 2) + (near ? 0 : 1)].fetch_add(1);
+    s_noise.store(rx.noise_floor);
+#endif
     // Ticks, not esp_timer: no 64-bit division per frame. Windows are seconds long.
     const uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount()) * portTICK_PERIOD_MS;
     taskENTER_CRITICAL(&s_mux);
@@ -148,6 +154,16 @@ void receive(void *buffer, wifi_promiscuous_pkt_type_t type)
 }
 
 }  // namespace
+
+#if defined(PIP_COEX_TEST) && PIP_COEX_TEST == 2
+void coex_bins(uint32_t out[4], int &noise)
+{
+    for (int i = 0; i < 4; ++i) {
+        out[i] = s_bins[i].exchange(0);
+    }
+    noise = s_noise.load();
+}
+#endif
 
 // Decodes any stashed Pwnagotchi candidates (service task only; pwn::decode
 // allocates and uses ~1.5 KB of stack, so never call it from the callback).
@@ -226,10 +242,6 @@ void listen_snapshot(Listening &out, uint32_t &events, uint32_t &overflow)
     s_copy.fill(out);
     events = s_copy.events();
     overflow = s_copy.overflow();
-    // Remember which network each notable row stands for, so a one-network
-    // capture can be started by the row's index without the UI ever seeing an
-    // address.
-    s_notable_count = s_copy.notable_bssids(s_notable_bssid, Listening::kNotable);
 }
 
 size_t listen_networks(uint8_t out[][6], size_t max)
@@ -240,13 +252,12 @@ size_t listen_networks(uint8_t out[][6], size_t max)
     return static_cast<size_t>(n);
 }
 
-bool listen_capture_target(int index, uint8_t out[6])
+bool listen_capture_target(uint32_t key, uint8_t out[6])
 {
-    if (index < 0 || index >= s_notable_count) {
-        return false;
-    }
-    std::memcpy(out, s_notable_bssid[index], 6);
-    return true;
+    taskENTER_CRITICAL(&s_mux);
+    const bool found = s_tally.bssid_of(key, out);
+    taskEXIT_CRITICAL(&s_mux);
+    return found;
 }
 
 void listen_stop()

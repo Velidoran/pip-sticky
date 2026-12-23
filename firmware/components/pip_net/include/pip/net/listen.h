@@ -36,6 +36,7 @@ inline constexpr uint32_t kHandshakeWindowMs = 5000;
 
 // A network something happened on, for the screen.
 struct NotableNetwork {
+    uint32_t key = 0;        // stands for this network in requests, whatever row it's in; never reused
     char ssid[33] = "";      // "" when hidden, or never heard beaconing
     uint8_t channel = 0;     // from its beacons, else where Pip heard it
     int8_t rssi = 0;         // the strongest frame heard from it, in dBm
@@ -44,6 +45,15 @@ struct NotableNetwork {
     uint16_t most = 0;       // the most deauth and disassoc frames in one burst window
     uint16_t eapol = 0;      // EAPOL frames
     uint16_t handshakes = 0; // four-way handshakes heard (message 1 and 2 at least)
+};
+
+// Why a capture didn't start, or ended by itself.
+enum class CaptureFailure : uint8_t {
+    None,
+    Card,     // no card, or no room on it
+    Memory,   // no internal RAM for its buffer
+    Network,  // the network asked for isn't in this session
+    Full,     // as many files as one capture may have
 };
 
 // One listening session as the UI sees it.
@@ -72,7 +82,7 @@ struct Listening {
     NotableNetwork notable[kNotable];
 
     // PCAP capture to the card (plan §4.3). Addresses never leave pip_net, so a
-    // one-network capture is chosen by a notable row's index, not its address.
+    // one-network capture is chosen by a notable network's key, not its address.
     bool capturing = false;
     CaptureFilter capture_filter = CaptureFilter::All;
     uint8_t capture_channel = 0;    // the pinned channel, 0 while hopping
@@ -81,6 +91,7 @@ struct Listening {
     uint64_t capture_bytes = 0;     // bytes on the card this session
     uint16_t capture_files = 0;     // files this session (rotation)
     bool capture_error = false;     // a write failed; the capture stopped itself
+    CaptureFailure capture_failure = CaptureFailure::None;  // the last one
 };
 
 // A Pwnagotchi heard while listening (plan §4.2, Stage 2), sanitized for the
@@ -120,9 +131,10 @@ public:
     // The snapshot's counts (not revision, running, capped, pinned or seconds,
     // and not the capture fields, which the service fills).
     void fill(Listening &out) const;
-    // The BSSIDs behind the notable rows, in fill()'s order, up to `max`;
-    // returns how many. For a one-network capture; the addresses stay here.
-    int notable_bssids(uint8_t out[][6], int max) const;
+    // The BSSID of the network with this key. For a one-network capture: a row
+    // number would name another network once the list re-sorts (review finding
+    // 5, 2026-12-22). The address stays in pip_net. False when there's none.
+    bool bssid_of(uint32_t key, uint8_t out[6]) const;
     // The BSSIDs of every network heard beaconing, up to `max`; returns how
     // many. For counting networks new to Pip (pip/net/survey.h's Seen); like
     // the survey, the addresses reach main but never the screen, a log or a backup.
@@ -132,9 +144,11 @@ public:
 
 private:
     struct Entry {
+        uint32_t key;  // NotableNetwork::key
         uint8_t bssid[6];
         char ssid[33];
         bool beaconing;
+        bool returned;  // counted already: the table let go of it before
         uint8_t channel;
         int8_t rssi;
         uint32_t last_ms;
@@ -151,6 +165,7 @@ private:
     // then handshakes, then most frames) and returns how many.
     int select_notable(const Entry *out[kMaxNetworks]) const;
     Entry *find(const uint8_t bssid[6]);
+    bool was_forgotten(const uint8_t bssid[6]) const;
     // Finds or adds an entry; nullptr when the table is full of networks with
     // something to show. A newcomer replaces the quietest beacon-only entry.
     Entry *claim(const uint8_t bssid[6], int channel, int rssi, uint32_t now_ms);
@@ -160,8 +175,14 @@ private:
 
     Entry entries_[kMaxNetworks];
     int count_ = 0;
+    uint32_t last_key_ = 0;  // reset() keeps it, so an old key never finds a new network
     uint32_t overflow_ = 0;
-    uint32_t forgotten_ = 0;  // beaconing networks the table let go of for newcomers
+    // Beaconing networks the table let go of for newcomers, by a hash of their
+    // address, so one heard again isn't counted twice. Past kMaxForgotten the
+    // count stops growing: the tally is copied under a lock, so it stays small.
+    static constexpr int kMaxForgotten = 128;
+    uint32_t forgotten_[kMaxForgotten] = {};
+    int forgotten_count_ = 0;
     uint32_t frames_ = 0;
     uint32_t deauth_ = 0, disassoc_ = 0, eapol_ = 0;
     uint16_t handshakes_ = 0, bursts_ = 0;

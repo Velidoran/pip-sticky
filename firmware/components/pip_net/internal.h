@@ -5,6 +5,8 @@
 #include <string>
 
 #include "esp_err.h"
+#include "esp_http_server.h"
+#include "pip/net/listen.h"
 #include "pip/net/pcap.h"
 #include "pip/net/status.h"
 #include "pip/net/survey.h"
@@ -116,9 +118,9 @@ void listen_dwell_done(int channel, uint32_t ms);
 // The tally's counts so far, its event count and the networks it had no room for.
 void listen_snapshot(Listening &out, uint32_t &events, uint32_t &overflow);
 void listen_stop();  // radio off
-// The BSSID behind the index-th notable row of the last snapshot, for a
-// one-network capture. The address never leaves pip_net. False when out of range.
-bool listen_capture_target(int index, uint8_t out[6]);
+// The BSSID behind a NotableNetwork::key, for a one-network capture. The
+// address never leaves pip_net. False when this session has no such network.
+bool listen_capture_target(uint32_t key, uint8_t out[6]);
 // Decodes any stashed Pwnagotchi candidate frames (plan §4.2, Stage 2). Call
 // from the service task between dwells, never the receive callback.
 void pwn_drain();
@@ -137,40 +139,80 @@ struct CaptureStatus {
     uint64_t bytes = 0;     // bytes on the card this session
     uint16_t files = 0;     // files this session (rotation)
     bool error = false;     // a write failed; the capture stopped itself
+    CaptureFailure failure = CaptureFailure::None;  // why the last one didn't start
 };
 // Starts a capture under `dir` (made if missing). `filter` chooses frames;
 // `target` is the BSSID for CaptureFilter::OneNetwork (ignored otherwise);
 // `channel` is the pinned channel for the status (0 while hopping). False when
-// it can't allocate the ring or open the first file.
+// it can't allocate its buffers or open the first file; the status says which.
 bool capture_start(const char *dir, CaptureFilter filter, const uint8_t target[6], int channel);
 // A frame from the receive callback (the 802.11 frame without its FCS). Cheap
 // and lock-free: filters, then copies into the ring. A no-op when not capturing.
 void capture_feed(const uint8_t *frame, size_t length, int channel, int rssi, int64_t time_us);
 void capture_tune(int channel);  // the radio moved to `channel` (for the status)
-void capture_stop();             // flush, close, free
+void capture_stop();             // flush, close, free; waits for the card
+bool capture_ended();            // it ended by itself (the file limit, a card error): stop it to free its memory
 bool capturing();
 void capture_status(CaptureStatus &out);
+void capture_set_failure(CaptureFailure failure);  // for the status; None clears it
 void capture_set_wall_offset(int64_t offset_seconds);  // epoch seconds = uptime + this
+
+// --- server.cpp: what both pages' web servers share -----------------------------
+
+struct ServerRoute {
+    const char *uri;
+    httpd_method_t method;
+    esp_err_t (*handler)(httpd_req_t *);
+};
+// False when it couldn't start (memory); `server` is nullptr then. With
+// `hotspot_only`, connections from any network but Pip's own hotspot are closed.
+bool server_start(httpd_handle_t &server, const ServerRoute *routes, size_t count, bool hotspot_only = false);
+// Stops it within a few seconds, whatever its connections are doing.
+void server_stop(httpd_handle_t &server);
+// True once server_stop() has begun: a long answer ends at its next piece.
+bool server_closing();
+// Reads the request's whole body, req->content_len bytes, into `out`. False
+// when it stopped, or took far longer than a slow phone would.
+bool server_read_body(httpd_req_t *req, char *out);
 
 // --- portal.cpp: the setup page and the captive DNS ----------------------------
 
 enum class SetupPhase : uint8_t { Waiting, Connecting, Connected, Failed };
 
 // What the setup page sends. An empty Wi-Fi name keeps the saved networks;
-// the service and key are for transcription (both optional).
+// the service and key are for transcription (both optional), and so is the
+// town for the weather. The zone is the phone's own, worked out by the page
+// (empty when its script didn't run). A new name goes to page_set_name().
 struct Submission {
     WifiDetails wifi;
     char service[96];
     char key[200];
+    char place[64];
+    bool fahrenheit;
+    bool units_changed;  // from what the page showed
+    char zone_name[48];
+    char zone_rule[64];
+    bool twelve_hour;
 };
 
-// Starts the web server and the DNS responder on the hotspot. key_saved
-// changes the key field's hint; with wifi_saved the Wi-Fi fields may stay
-// empty.
-void portal_open(const char *pin, bool key_saved, bool wifi_saved);
+// What Pip already has, for the setup page's hints. With wifi_saved the Wi-Fi
+// fields may stay empty.
+struct SetupKnown {
+    bool key = false;
+    bool wifi = false;
+    bool place = false;
+    bool fahrenheit = false;
+    bool zone = false;  // Pip keeps the time zone it has
+};
+
+// Starts the web server and the DNS responder on the hotspot.
+bool portal_open(const char *pin, const SetupKnown &known);  // false: not enough memory for it
 void portal_close();
-// What the page says next (and, after a success, the key's hint).
-void portal_set_phase(SetupPhase phase, const char *detail, const char *key_hint);
+// Pip saved something since: the form's hints follow (a second try with the
+// Wi-Fi saved needs no Wi-Fi details).
+void portal_set_known(const SetupKnown &known);
+// What the page says next, and whether the transcription details were saved.
+void portal_set_phase(SetupPhase phase, const char *detail, bool key_saved = false);
 // True once per submission with a correct PIN; the caller wipes `out`.
 bool portal_take(Submission &out);
 // True once after too many wrong PINs; the caller shows a new PIN.
@@ -181,12 +223,13 @@ void portal_set_pin(const char *pin);
 
 struct PageHooks;
 void editor_set_hooks(const PageHooks &hooks);
-// Starts the web server and mDNS (pip.local).
-void editor_open(const char *pin);
+// Starts the web server and mDNS (pip.local). False: not enough memory for it.
+bool editor_open(const char *pin);
 void editor_close();
 bool editor_take_pin_reset();  // true once after too many wrong PINs
 void editor_set_pin(const char *pin);
-int64_t editor_last_use_us();  // esp_timer time of the last request
+bool editor_locked();          // too many wrong PINs in all: close the page
+int64_t editor_last_use_us();  // esp_timer time of the last signed-in request
 
 // --- service.cpp, for the check ---------------------------------------------------
 
@@ -207,12 +250,16 @@ void diagnose(const volatile bool *abort);
 // fetches its weather. Runs on the service task while the phone page is open;
 // the web server waits up to wait_ms. label gets the place found, or why not.
 bool page_set_place(const char *query, bool fahrenheit, char *label, size_t size, uint32_t wait_ms);
-// Saves the time zone and clock style from the phone page (checked with
+// Saves the time zone and clock style from either page (checked with
 // check_zone()). True when stored.
 bool page_set_zone(const char *name, const char *rule, bool twelve_hour);
 // Saves (or, with 0 and 0, clears) the user's birthday from the phone page,
 // checked with check_birthday(). True when stored.
 bool page_set_birthday(int month, int day);
+// Pip's new name from either page: checked, then handed to the main loop
+// (take_name()). nullptr when taken, else a sentence.
+const char *page_set_name(const char *name);
+std::string pet_name();
 // A firmware upload's progress for Pip's screen (-1: none), and the request
 // to restart once it's installed.
 void page_set_update(int percent, const char *version);

@@ -39,35 +39,12 @@ std::string voice_path(const std::string &name)
 // A note's transcript beside it (v123.json for v123.wav).
 bool read_transcript(const std::string &name, pip::voice::Transcript &out)
 {
-    FILE *file = std::fopen(voice_path(pip::voice::transcript_name(name)).c_str(), "rb");
-    if (file == nullptr) {
-        return false;
-    }
-    std::string json(16 * 1024, '\0');
-    json.resize(std::fread(json.data(), 1, json.size(), file));
-    std::fclose(file);
-    return pip::voice::from_json(json, out);
+    return pip::voice::load_transcript(voice_path(pip::voice::transcript_name(name)), out);
 }
 
-// Written whole beside the note, then renamed into place.
 bool write_transcript(const std::string &name, const pip::voice::Transcript &transcript)
 {
-    const std::string path = voice_path(pip::voice::transcript_name(name));
-    const std::string temporary = path.substr(0, path.size() - 5) + ".tmp";
-    const std::string json = pip::voice::to_json(transcript);
-    FILE *file = std::fopen(temporary.c_str(), "wb");
-    if (file == nullptr) {
-        return false;
-    }
-    bool ok = std::fwrite(json.data(), 1, json.size(), file) == json.size();
-    ok = std::fflush(file) == 0 && fsync(fileno(file)) == 0 && ok;
-    ok = std::fclose(file) == 0 && ok;
-    unlink(path.c_str());  // FAT won't rename over a file
-    ok = ok && std::rename(temporary.c_str(), path.c_str()) == 0;
-    if (!ok) {
-        unlink(temporary.c_str());
-    }
-    return ok;
+    return pip::voice::save_transcript(voice_path(pip::voice::transcript_name(name)), transcript);
 }
 
 std::vector<pip::voice::Note> list_voice_notes()
@@ -203,7 +180,7 @@ bool delete_voice(const std::string &name)
         }
     }
     const bool deleted = unlink(voice_path(name).c_str()) == 0;
-    unlink(voice_path(pip::voice::transcript_name(name)).c_str());
+    pip::voice::delete_transcript(voice_path(pip::voice::transcript_name(name)));
     ESP_LOGI(kTag, "voice: a note deleted: %s", deleted ? "yes" : "no");
     return deleted;
 }

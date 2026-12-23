@@ -11,6 +11,11 @@ namespace pip::net {
 enum class Activity : uint8_t { Off, Syncing, Setup, Portal, Surveying, Checking, Transcribing, Listening };
 inline constexpr int kMaxNetworks = 4;  // saved Wi-Fi networks
 
+// How far the setup hotspot has got: nothing worked yet; Pip is online but
+// something else entered (the town, the transcription details) didn't work;
+// or everything did, and the hotspot only lingers for the page's last word.
+enum class SetupState : uint8_t { Waiting, Partly, Done };
+
 struct Status {
     uint32_t revision = 0;   // changes whenever anything below does
     bool ready = false;      // the encrypted storage is open
@@ -33,6 +38,7 @@ struct Status {
     char passphrase[16] = "";
     char pin[8] = "";
     char setup_line[96] = "";  // what setup is waiting for or doing
+    SetupState setup = SetupState::Waiting;  // this hotspot's, or the last one's
     // The phone page (activity Portal): Pip's address on the home network,
     // empty while it joins, and the last outcome. Its PIN is in `pin`.
     char address[24] = "";

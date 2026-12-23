@@ -268,12 +268,13 @@ void ImagesScreen::render_list(Canvas &canvas, HitList &targets, const ImagesVie
         add_button(canvas, targets, kTargetImagesChange,
                    {choices_x, last_row, columns * choice_w + (columns - 1) * 12, choice_h}, label, false);
     }
+    const std::string pet = fit_text(view.pet_name, fonts::ui_sans_bold_22, choice_w - 16);
     const struct {
         int id;
         const char *label;
         state::SleepShow show;
         bool needs_picture;
-    } choices[] = {{kTargetImagesSleepPip, "Pip", state::SleepShow::Pip, false},
+    } choices[] = {{kTargetImagesSleepPip, pet.c_str(), state::SleepShow::Pip, false},
                    {kTargetImagesSleepPicture, "Picture", state::SleepShow::Picture, true},
                    {kTargetImagesSleepBoth, "Both", state::SleepShow::PictureWithPip, true},
                    {kTargetImagesSleepBook, "Book", state::SleepShow::Book, false}};

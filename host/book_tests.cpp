@@ -1,6 +1,8 @@
 // Unit tests for the book code (pip_books) and the Reader's screens.
 // Run: ctest --test-dir host/build (or host/build/pip_book_tests).
 // With PIP_TEST_BOOK=path/to/book.epub set, a real book is checked too.
+#include <sys/resource.h>
+#include <unistd.h>
 #include <zlib.h>
 
 #ifdef PIP_HAVE_LIBJPEG
@@ -486,6 +488,40 @@ void test_zip()
     CHECK(archive.read("a", inflater, out, 1000) == books::Zip::Error::Unsupported);
     books::MemorySource empty("");
     CHECK(archive.open(empty) == books::Zip::Error::NotZip);
+
+    // A directory far larger than 4,096 entries need isn't read into memory.
+    std::string padded(5 * 1024 * 1024, '\0');
+    put32(padded, 0x06054b50);
+    put32(padded, 0);  // disk numbers
+    put16(padded, 1);
+    put16(padded, 1);
+    put32(padded, 5 * 1024 * 1024);
+    put32(padded, 0);
+    put16(padded, 0);
+    books::MemorySource padded_source(padded);
+    CHECK(archive.open(padded_source) == books::Zip::Error::Damaged);
+
+#ifndef __SANITIZE_ADDRESS__  // its shadow memory doesn't fit any limit
+    // Too little memory for an entry is an error, not an abort. The entry says
+    // it's 300 MB; the limit leaves about 100 MB.
+    const uint32_t large = 300 * 1024 * 1024;
+    const std::string huge = make_zip({{"cover.jpg", "x", true, 0, 1 - large}});
+    books::MemorySource huge_source(huge);
+    CHECK(archive.open(huge_source) == books::Zip::Error::None);
+    long pages = 0;
+    if (FILE *statm = std::fopen("/proc/self/statm", "r")) {
+        CHECK(std::fscanf(statm, "%ld", &pages) == 1);
+        std::fclose(statm);
+    }
+    rlimit before = {};
+    CHECK(pages > 0 && getrlimit(RLIMIT_AS, &before) == 0);
+    rlimit tight = before;
+    tight.rlim_cur = static_cast<rlim_t>(pages) * static_cast<rlim_t>(sysconf(_SC_PAGESIZE)) + 100 * 1024 * 1024;
+    CHECK(setrlimit(RLIMIT_AS, &tight) == 0);
+    const books::Zip::Error refused = archive.read("cover.jpg", inflater, out, 0xFFFFFFFF);
+    CHECK(setrlimit(RLIMIT_AS, &before) == 0);
+    CHECK(refused == books::Zip::Error::NoMemory);
+#endif
 }
 
 void test_epub()
@@ -819,6 +855,61 @@ void test_layout_details()
     }
 }
 
+// A card that fails: reads from `bad_from` on give nothing while it's broken.
+class FlakySource : public books::Source {
+public:
+    explicit FlakySource(const std::string &bytes) : bytes_(bytes) {}
+    uint32_t size() const override { return bytes_.size(); }
+    size_t read(uint32_t offset, void *out, size_t len) override
+    {
+        if (failures != 0 && offset + len > bad_from) {
+            failures -= failures > 0 ? 1 : 0;
+            return 0;
+        }
+        return bytes_.read(offset, out, len);
+    }
+    uint32_t bad_from = 0;
+    int failures = 0;  // -1: every read there
+
+private:
+    books::MemorySource bytes_;
+};
+
+void test_card_error_while_laying_out()
+{
+    std::string t;
+    while (t.size() < 200 * 1024) {
+        t += sample_text();
+    }
+    const books::Layout layout(pip::ui::reader_spec(1));
+    FlakySource source(t);
+    books::TextWindow window(source, 32 * 1024);
+    const std::vector<books::Cursor> good = books::paginate(window, layout);
+    CHECK(!window.take_failed() && books::reaches_end(window, layout, good));
+    CHECK(!books::reaches_end(window, layout, {}));
+
+    // The card goes halfway through: the list is short, and says so.
+    source.bad_from = static_cast<uint32_t>(t.size() / 2);
+    source.failures = -1;
+    books::TextWindow broken(source, 32 * 1024);
+    const std::vector<books::Cursor> cut = books::paginate(broken, layout);
+    CHECK(cut.size() < good.size() && broken.take_failed() && !broken.take_failed());
+    CHECK(!books::reaches_end(broken, layout, cut));
+    // A short list kept by an older Pip is noticed once the card reads again,
+    // even one that ends on a real page.
+    source.failures = 0;
+    books::TextWindow healed(source, 32 * 1024);
+    CHECK(!books::reaches_end(healed, layout, cut));
+    CHECK(!books::reaches_end(healed, layout, {good.begin(), good.end() - 1}));
+    CHECK(books::reaches_end(healed, layout, good) && !healed.take_failed());
+
+    // One read that fails and then works: whatever came of it isn't kept.
+    source.failures = 1;
+    books::TextWindow once(source, 32 * 1024);
+    books::paginate(once, layout);
+    CHECK(once.take_failed());
+}
+
 void test_open_book()
 {
     const std::string t = sample_text();
@@ -873,6 +964,23 @@ void test_places()
     books::ReaderState loaded;
     CHECK(books::load_newest({books::to_json(older), "", books::to_json(state)}, loaded) == 2 && loaded.size == 3);
     CHECK(books::load_newest({"garbage", ""}, loaded) == -1);
+
+    // The last book's title goes with it: kept for the same book, dropped for
+    // another, and optional in older files.
+    const std::string b = books::book_id("another book", 7);
+    books::ReaderState titled;
+    books::remember(titled, a, 500, 1001);
+    titled.last_title = "Moby Dick; Or, The Whale";
+    books::remember(titled, a, 600, 1001);
+    CHECK(titled.last_title == "Moby Dick; Or, The Whale");
+    books::ReaderState back;
+    CHECK(books::from_json(books::to_json(titled), back) && back.last == a && back.last_title == titled.last_title);
+    books::remember(titled, b, 0, 10);
+    CHECK(titled.last == b && titled.last_title.empty());
+    back.last_title = "old";
+    CHECK(books::from_json(books::to_json(titled), back) && back.last_title.empty());
+    titled.last_title = std::string(600, 'x');  // too long to keep
+    CHECK(books::from_json(books::to_json(titled), back) && back.last == b && back.last_title.empty());
 }
 
 // Bookmarks, kept with each book's place in reader.json.
@@ -1628,6 +1736,7 @@ int main()
     test_txt();
     test_layout();
     test_layout_details();
+    test_card_error_while_laying_out();
     test_open_book();
     test_places();
     test_bookmarks();

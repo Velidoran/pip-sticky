@@ -59,7 +59,7 @@ esp_err_t sd_mount()
     slot.gpio_wp = GPIO_NUM_NC;
     esp_vfs_fat_sdmmc_mount_config_t mount = {};
     mount.format_if_mount_failed = false;  // never format someone's card
-    mount.max_files = 4;
+    mount.max_files = 8;  // a book, a recording, an upload, a note on its way, a capture, and some to spare
     mount.allocation_unit_size = 16 * 1024;
     const esp_err_t result = esp_vfs_fat_sdspi_mount(kSdMountPoint, &host, &slot, &mount, &s_card);
     if (result != ESP_OK) {

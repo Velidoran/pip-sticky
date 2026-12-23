@@ -317,6 +317,45 @@ bool check_birthday(int month, int day)
     return month >= 1 && month <= 12 && day >= 1 && day <= kDays[month - 1];
 }
 
+std::string error_json(const char *message)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "error", message);
+    char *text = cJSON_PrintUnformatted(root);
+    std::string json = text != nullptr ? text : "{}";
+    cJSON_free(text);
+    cJSON_Delete(root);
+    return json;
+}
+
+std::string html_escape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        switch (c) {
+        case '&':
+            out += "&amp;";
+            break;
+        case '<':
+            out += "&lt;";
+            break;
+        case '>':
+            out += "&gt;";
+            break;
+        case '"':
+            out += "&quot;";
+            break;
+        case '\'':
+            out += "&#39;";
+            break;
+        default:
+            out += c;
+        }
+    }
+    return out;
+}
+
 std::string wifi_qr_payload(const char *name, const char *passphrase)
 {
     const auto escaped = [](const char *text) {
@@ -344,6 +383,84 @@ void wipe(void *data, size_t size)
     while (size-- > 0) {
         *bytes++ = 0;
     }
+}
+
+void SetupWindow::open(int64_t now)
+{
+    since_ = now;
+    last_worked_ = any_worked_ = false;
+}
+
+void SetupWindow::tried(int64_t now, bool worked)
+{
+    since_ = now;
+    last_worked_ = worked;
+    any_worked_ = any_worked_ || worked;
+}
+
+SetupWindow::End SetupWindow::check(int64_t now) const
+{
+    if (now - since_ <= (last_worked_ ? kLingerUs : kOpenUs)) {
+        return End::None;
+    }
+    return any_worked_ ? End::Done : End::TimedOut;
+}
+
+bool units_changed(const char *body, bool &fahrenheit)
+{
+    char now[4] = "";
+    char had[4] = "";
+    fahrenheit = form_value(body, "units", now, sizeof(now)) && now[0] == 'f';
+    return form_value(body, "had", had, sizeof(had)) && now[0] != '\0' && had[0] != '\0' && now[0] != had[0];
+}
+
+void PinGuard::open(const char *pin)
+{
+    renew(pin);
+    used_up_ = 0;
+}
+
+void PinGuard::renew(const char *pin)
+{
+    std::snprintf(pin_, sizeof(pin_), "%s", pin);
+    wrong_ = 0;
+    renew_ = false;
+}
+
+void PinGuard::close()
+{
+    std::memset(pin_, 0, sizeof(pin_));
+    renew_ = false;
+}
+
+PinGuard::Answer PinGuard::check(const char *pin)
+{
+    const size_t length = std::strlen(pin_);
+    if (length == 0) {
+        return Answer::UsedUp;  // the new one isn't on the screen yet
+    }
+    uint8_t different = std::strlen(pin) == length ? 0 : 1;
+    for (size_t i = 0; different == 0 && i < length; ++i) {
+        different |= static_cast<uint8_t>(pin[i] ^ pin_[i]);
+    }
+    if (different == 0) {
+        wrong_ = 0;
+        return Answer::Right;
+    }
+    if (++wrong_ < kTries) {
+        return Answer::Wrong;
+    }
+    close();
+    ++used_up_;
+    renew_ = true;
+    return Answer::UsedUp;
+}
+
+bool PinGuard::take_used_up()
+{
+    const bool renew = renew_;
+    renew_ = false;
+    return renew;
 }
 
 }  // namespace pip::net

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 
@@ -14,6 +15,18 @@ using input::Button;
 using input::Kind;
 
 constexpr uint32_t kNoDeadlineMs = 60000;
+// Read this far (percent), a book is finished: its last page starts short of 100.
+constexpr int kBookFinished = 99;
+
+// A tool's tile is ready and says this.
+__attribute__((format(printf, 3, 4))) void say(ToolStatus &status, int tool, const char *format, ...)
+{
+    status.ready[tool] = true;
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(status.line[tool], sizeof(status.line[tool]), format, args);
+    va_end(args);
+}
 
 void shape(gfx::Canvas &canvas, gfx::Turn turn)
 {
@@ -161,15 +174,21 @@ pet::Occasion Shell::occasion_today(uint32_t now_ms, int *days, uint32_t *day_ke
 
 void Shell::radio_refused(uint32_t now_ms)
 {
-    refused_ = true;
     portal_requested_ = false;  // a refused phone page isn't joining
-    refused_until_ = now_ms + kRefusedMs;
+    starting_setup_ = false;    // nor is a refused hotspot starting
+    notice("Charge me first", now_ms);
+}
+
+void Shell::notice(const char *text, uint32_t now_ms)
+{
+    notice_ = text;
+    notice_until_ = now_ms + kNoticeMs;
     mark(RefreshHint::Small);
 }
 
 void Shell::set_wall_clock(int64_t offset_s, bool valid)
 {
-    if (valid != wall_valid_ && tab_ == Tab::Settings) {
+    if (valid != wall_valid_ && (tab_ == Tab::Settings || welcoming())) {
         mark(RefreshHint::Small);
     }
     wall_offset_ = offset_s;
@@ -182,6 +201,7 @@ void Shell::set_net(const NetView &net)
         return;
     }
     const bool activity_changed = net.activity != net_.activity;
+    const bool setup_changed = net.setup != net_.setup;
     if (net.update_percent != net_.update_percent) {
         // A firmware upload takes over the screen, then shows its progress.
         mark(net_.update_percent < 0 || net.update_percent < 0 ? RefreshHint::Page : RefreshHint::Small);
@@ -194,7 +214,12 @@ void Shell::set_net(const NetView &net)
     if (net_.activity != NetActivity::Off) {
         starting_setup_ = false;
     }
-    if (tool_ == Tool::Notes || tool_ == Tool::Voice || environment_open() || wifi_open() ||
+    if (welcoming()) {
+        if (engine_.state().welcome == state::WelcomeStep::Wifi) {
+            // The hotspot opening, and what came of it, are new pages.
+            mark(activity_changed || setup_changed ? RefreshHint::Page : RefreshHint::Small);
+        }
+    } else if (tool_ == Tool::Notes || tool_ == Tool::Voice || environment_open() || wifi_open() ||
         (images_open() && !images_->full_screen())) {
         mark(RefreshHint::Small);  // the phone page's banner, notes being sent, the weather's state, a scan or check
     } else if (tab_ == Tab::Settings) {
@@ -253,7 +278,7 @@ Shell::Chime Shell::take_chime()
 {
     const Chime chime = chime_;
     chime_ = Chime::None;
-    return chime;
+    return screen_.sound ? chime : Chime::None;
 }
 
 bool Shell::take_sleep_request()
@@ -267,11 +292,24 @@ void Shell::attach_notes(notes::Book &book)
 {
     notes_.emplace(book);
     book_ = &book;
+    pinned_ = book.pinned;
+}
+
+bool Shell::follow_pin()
+{
+    const uint32_t pinned = book_ != nullptr ? book_->pinned : 0;
+    const bool added = pinned != 0 && pinned != pinned_;
+    pinned_ = pinned;
+    if (added) {
+        set_sleep_choice(state::SleepShow::Pip, screen_.picture);
+    }
+    return added;
 }
 
 void Shell::notes_updated()
 {
     if (notes_) {
+        follow_pin();
         const RefreshHint hint = notes_->book_changed();
         if (tool_ == Tool::Notes) {
             mark(hint);
@@ -301,7 +339,7 @@ void Shell::set_indoor(const env::Indoor &indoor)
 void Shell::set_weather(const env::Weather &weather)
 {
     weather_ = weather;
-    if (environment_open() || (tab_ == Tab::Settings && !has_phone_zone_)) {
+    if (environment_open() || (tab_ == Tab::Settings && !has_phone_zone_) || welcoming()) {
         mark(RefreshHint::Small);  // the weather, or the time zone taken from its place
     }
 }
@@ -372,7 +410,8 @@ void Shell::set_listening(const net::Listening &listening, uint32_t now_ms)
     const bool news = listening.running != heard_.running || listening.pinned != heard_.pinned ||
                       listening.bursts != heard_.bursts || listening.handshakes != heard_.handshakes ||
                       listening.notable_count != heard_.notable_count || listening.capturing != heard_.capturing ||
-                      listening.capture_error != heard_.capture_error || listening.pwn_seen != heard_.pwn_seen;
+                      listening.capture_error != heard_.capture_error ||
+                      listening.capture_failure != heard_.capture_failure || listening.pwn_seen != heard_.pwn_seen;
     // While capturing, refresh the size and frame count more often than the
     // idle listen cadence.
     const uint32_t interval = heard_.capturing || listening.capturing ? 2000 : kListenRedrawMs;
@@ -606,6 +645,27 @@ void Shell::open_reader()
     mark(RefreshHint::Page);
 }
 
+void Shell::set_last_book(const std::string &title, int percent)
+{
+    if (title == last_book_title_ && percent == last_book_percent_) {
+        return;
+    }
+    last_book_title_ = title;
+    last_book_percent_ = percent;
+    if (tool_ == Tool::None && tab_ != Tab::Settings) {
+        mark(RefreshHint::Small);  // Companion's button, or the Reader's tile
+    }
+}
+
+void Shell::resume_book()
+{
+    tab_ = Tab::Tools;
+    tool_ = Tool::Reader;
+    reader_->resume();
+    focus_id_ = -1;
+    mark(RefreshHint::Page);
+}
+
 void Shell::attach_images()
 {
     images_.emplace();
@@ -773,6 +833,14 @@ gfx::Turn Shell::render_sleep(gfx::Canvas &canvas, uint32_t now_ms)
     view.needs_charge = flat;
     view.outfit = pet::outfit_for(occasion(now_ms));
     sleep_outfit_ = view.outfit;
+    glance_ = {};
+    if (!picture && !book && !flat && !view.counting) {
+        // The date needs a time zone too: in UTC it's the wrong day for hours.
+        const bool dated = wall_valid_ && (has_phone_zone_ || weather_.valid);
+        fill_glance(glance_, dated, wall(now_ms), local_zone(), weather_, book_, screen_.portrait, screen_.turned);
+        view.glance = &glance_;
+        view.now = wall(now_ms);
+    }
     if (picture) {
         std::memcpy(canvas.data(), sleep_pixels_, gfx::kGrayFrameBytes);
         if (screen_.sleep == state::SleepShow::PictureWithPip) {
@@ -963,7 +1031,9 @@ void Shell::move_focus(int step)
 
 void Shell::react(const pet::Reaction &reaction, uint32_t now_ms, uint32_t duration_ms)
 {
-    reaction_ = reaction;
+    // Its line may live in the caller's buffer, gone before the next frame.
+    reaction_line_ = reaction.line;
+    reaction_ = {reaction.face, reaction_line_.c_str()};
     reacting_ = true;
     blinking_ = false;
     reaction_until_ = now_ms + duration_ms;
@@ -983,8 +1053,11 @@ void Shell::activate(int target_id, uint32_t now_ms)
         select_tab(static_cast<Tab>(target_id - kTargetTabBase));
         return;
     }
-    if (tool_ == Tool::Notes && notes_ && target_id >= kTargetNotesRowBase && target_id <= kTargetNotesVoice) {
+    if (tool_ == Tool::Notes && notes_ && target_id >= kTargetNotesRowBase && target_id <= kTargetNotesPin) {
         mark(notes_->activate(target_id, wall_valid_ ? now : 0));
+        if (follow_pin()) {
+            notice("Shown asleep", now_ms);
+        }
         switch (notes_->take_request()) {
         case NotesScreen::Request::OpenPortal:
             net_request_ = NetRequest::OpenPortal;
@@ -1006,6 +1079,7 @@ void Shell::activate(int target_id, uint32_t now_ms)
         switch (target_id) {
         case kTargetImagesPhone:
             net_request_ = NetRequest::OpenPortal;
+            portal_requested_ = true;  // "Joining", at once
             mark(RefreshHint::Small);
             return;
         case kTargetImagesPhoneStop:
@@ -1130,7 +1204,7 @@ void Shell::activate(int target_id, uint32_t now_ms)
     }
     if (wifi_open() && target_id >= kTargetWifiCaptureNet && target_id < kTargetWifiCaptureNet + net::Listening::kNotable) {
         capture_req_filter_ = net::CaptureFilter::OneNetwork;  // capture just this notable network
-        capture_req_index_ = target_id - kTargetWifiCaptureNet;
+        capture_req_key_ = drawn_networks_[target_id - kTargetWifiCaptureNet];
         net_request_ = NetRequest::StartCapture;
         mark(RefreshHint::Small);
         return;
@@ -1153,6 +1227,11 @@ void Shell::activate(int target_id, uint32_t now_ms)
         react(reaction, now_ms, 3000);
         return;
     }
+    case kTargetContinue:
+        if (reader_) {
+            resume_book();
+        }
+        return;
     case kTargetPrimary:
     case kTargetToolBase + kToolFocus:
         open_focus();
@@ -1255,6 +1334,10 @@ void Shell::activate(int target_id, uint32_t now_ms)
     case kTargetAboutPage:
         open_settings_page(target_id == kTargetClockPage ? SettingsPage::Clock : SettingsPage::About);
         return;
+    case kTargetWelcomeAgain:
+        select_tab(Tab::Companion);
+        welcome_to(state::WelcomeStep::Name);
+        return;
     case kTargetClockBack:
     case kTargetAboutBack:
     case kTargetPhoneBack:
@@ -1348,11 +1431,15 @@ void Shell::activate(int target_id, uint32_t now_ms)
     case kTargetScreen:
         open_settings_page(SettingsPage::Screen);
         return;
+    case kTargetSoundPage:
+        open_settings_page(SettingsPage::Sound);
+        return;
     case kTargetVoicePage:
         open_settings_page(SettingsPage::Voice);
         return;
     case kTargetNetworksBack:
     case kTargetScreenBack:
+    case kTargetSoundBack:
     case kTargetVoicePageBack:
         back();
         return;
@@ -1385,6 +1472,22 @@ void Shell::activate(int target_id, uint32_t now_ms)
         screen_changed_ = true;
         mark(RefreshHint::Small);
         return;
+    case kTargetSound:
+        screen_.sound = !screen_.sound;
+        screen_changed_ = true;
+        mark(RefreshHint::Small);
+        return;
+    case kTargetSleepAfter:
+    case kTargetSleepAfter + 1:
+    case kTargetSleepAfter + 2: {
+        const int minutes = state::kSleepMinutes[target_id - kTargetSleepAfter];
+        if (minutes != screen_.sleep_minutes) {
+            screen_.sleep_minutes = minutes;
+            screen_changed_ = true;
+            mark(RefreshHint::Small);
+        }
+        return;
+    }
     case kTargetScreenTurn:
         screen_.turned = !screen_.turned;
         if (screen_.portrait && reader_) {
@@ -1437,7 +1540,7 @@ void Shell::activate(int target_id, uint32_t now_ms)
             net_request_ = NetRequest::StopCapture;
         } else {
             capture_req_filter_ = capture_filter_;  // the chip's choice (all or management)
-            capture_req_index_ = -1;
+            capture_req_key_ = 0;
             net_request_ = NetRequest::StartCapture;
         }
         mark(RefreshHint::Small);
@@ -1501,12 +1604,124 @@ void Shell::activate(int target_id, uint32_t now_ms)
     mark(RefreshHint::Small);
 }
 
+void Shell::welcome_to(state::WelcomeStep step)
+{
+    if (step == engine_.state().welcome) {
+        return;
+    }
+    engine_.set_welcome(step);
+    focus_id_ = -1;
+    if (step == state::WelcomeStep::Done) {
+        select_tab(Tab::Companion);
+    }
+    mark(RefreshHint::Page);
+}
+
+bool Shell::handle_welcome(const input::Event &event, uint32_t now_ms)
+{
+    const state::WelcomeStep step = engine_.state().welcome;
+    switch (event.kind) {
+    case Kind::Tap:
+        if (focus_id_ >= 0) {
+            focus_id_ = -1;
+            mark(RefreshHint::Small);
+        }
+        if (const int target = targets_.find(event.x, event.y); target >= 0) {
+            activate_welcome(target, now_ms);
+        }
+        break;
+    case Kind::ButtonClick:
+        if (event.button != Button::Ok) {
+            move_focus(event.button == Button::Down ? +1 : -1);
+        } else if (focus_id_ >= 0) {
+            activate_welcome(focus_id_, now_ms);
+        } else {
+            // Nothing highlighted yet: point out the way on, for a second press.
+            focus_id_ = targets_.index_of(kTargetWelcomeNext) >= 0 ? kTargetWelcomeNext : -1;
+            mark(RefreshHint::Small);
+        }
+        break;
+    case Kind::ButtonLong:
+        if (event.button == Button::Up) {
+            activate_welcome(kTargetBack, now_ms);
+        } else if (event.button == Button::Ok && step == state::WelcomeStep::Buttons) {
+            // Trying out what the page says: that ends the welcome, and Pip listens.
+            welcome_to(state::WelcomeStep::Done);
+            return false;
+        }
+        break;
+    case Kind::ButtonsBoth:
+        sleep_requested_ = true;  // the welcome goes on after the wake
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+void Shell::activate_welcome(int target_id, uint32_t now_ms)
+{
+    const state::WelcomeStep step = engine_.state().welcome;
+    if (target_id >= kTargetWelcomeName && target_id < kTargetWelcomeName + kWelcomeNameCount) {
+        if (engine_.rename(kWelcomeNames[target_id - kTargetWelcomeName])) {
+            mark(RefreshHint::Small);
+        }
+        return;
+    }
+    switch (target_id) {
+    case kTargetWelcomeNext:
+        if (step == state::WelcomeStep::Wifi && net_.activity == NetActivity::Setup &&
+            net_.setup != net::SetupState::Done) {
+            net_request_ = NetRequest::StopSetup;  // later, or good enough; once done it closes by itself
+        }
+        if (step == state::WelcomeStep::Buttons) {
+            welcome_to(state::WelcomeStep::Done);
+            react(engine_.on_welcomed(wall(now_ms)), now_ms, kRewardMs);
+        } else {
+            welcome_to(static_cast<state::WelcomeStep>(static_cast<int>(step) + 1));
+        }
+        return;
+    case kTargetBack:
+        if (step == state::WelcomeStep::Wifi && net_.activity == NetActivity::Setup) {
+            net_request_ = NetRequest::StopSetup;
+        }
+        if (step != state::WelcomeStep::Name) {
+            welcome_to(static_cast<state::WelcomeStep>(static_cast<int>(step) - 1));
+        }
+        return;
+    case kTargetWelcomeSkip:
+        welcome_to(state::WelcomeStep::Done);
+        return;
+    case kTargetWelcomeUpright:  // as Settings' Screen page does it
+        activate(kTargetScreenPortrait, now_ms);
+        return;
+    case kTargetWelcomeSideways:
+        activate(kTargetScreenLandscape, now_ms);
+        return;
+    case kTargetWelcomeTurn:
+        activate(kTargetScreenTurn, now_ms);
+        return;
+    case kTargetWelcomeWifi:
+        if (!starting_setup_) {
+            net_request_ = NetRequest::StartSetup;
+            starting_setup_ = true;
+            mark(RefreshHint::Small);
+        }
+        return;
+    default:
+        return;
+    }
+}
+
 bool Shell::handle(const input::Event &received, uint32_t now_ms)
 {
     last_tick_ms_ = now_ms;  // render() draws times as of the latest event or tick
     input::Event event = in_frame(received, last_turn_);  // the targets are in the frame on screen
     const bool swipe = event.kind == Kind::SwipeLeft || event.kind == Kind::SwipeRight ||
                        event.kind == Kind::SwipeUp || event.kind == Kind::SwipeDown;
+    if (welcoming() && handle_welcome(event, now_ms)) {
+        return hint_ != RefreshHint::None;
+    }
     if (swipe && life_open()) {
         event.kind = Kind::Tap;  // nothing to swipe to: a fast flick on a panel is a tap where it began
     }
@@ -1670,8 +1885,8 @@ bool Shell::tick(uint32_t now_ms)
     }
     // A holiday tune (plan §3.11, 2026-11-20): once on the day itself, the
     // first time Pip is awake for it; never over another chime, a voice note
-    // being recorded or a focus session.
-    if (chime_ == Chime::None && !recording_ && !listening_ &&
+    // being recorded or a focus session, and not while sounds are off.
+    if (screen_.sound && chime_ == Chime::None && !recording_ && !listening_ && !welcoming() &&
         !(timer_.phase() == focus::Phase::Work && !timer_.paused())) {
         int days = 0;
         uint32_t key = 0;
@@ -1709,8 +1924,8 @@ bool Shell::tick(uint32_t now_ms)
     if (life_ && life_->tick(now_ms) && life_open()) {
         mark(RefreshHint::Small);
     }
-    if (refused_ && static_cast<int32_t>(now_ms - refused_until_) >= 0) {
-        refused_ = false;
+    if (notice_ != nullptr && static_cast<int32_t>(now_ms - notice_until_) >= 0) {
+        notice_ = nullptr;
         mark(RefreshHint::Small);
     }
     return hint_ != RefreshHint::None;
@@ -1718,7 +1933,7 @@ bool Shell::tick(uint32_t now_ms)
 
 bool Shell::can_blink() const
 {
-    const bool pip_visible = tab_ == Tab::Companion || tool_ == Tool::Focus;
+    const bool pip_visible = (tab_ == Tab::Companion || tool_ == Tool::Focus) && !welcoming();
     const bool focusing = timer_.phase() == focus::Phase::Work && !timer_.paused();
     return pip_visible && !reacting_ && !focusing;
 }
@@ -1738,8 +1953,8 @@ uint32_t Shell::ms_until_next_tick(uint32_t now_ms) const
     if (life_open()) {
         wait = std::min(wait, life_->ms_until_next_tick(now_ms));  // a running change fading
     }
-    if (refused_) {
-        consider_ms(refused_until_);  // "Charge me first" leaves the status strip
+    if (notice_ != nullptr) {
+        consider_ms(notice_until_);  // it leaves the status strip
     }
     const int64_t change = timer_.next_change(wall(now_ms));
     if (change > 0) {
@@ -1863,6 +2078,12 @@ void Shell::draw_screen(gfx::Canvas &canvas)
         hint_ = RefreshHint::None;
         return;
     }
+    if (welcoming()) {
+        draw_welcome_screen(canvas);
+        draw_focus(canvas);
+        hint_ = RefreshHint::None;
+        return;
+    }
     if (tool_ == Tool::Sudoku && sudoku_) {
         // The whole screen: no status strip or tab bar (plan §4.6's 450 px grid).
         sudoku_->render(canvas, targets_, face(), reacting_ ? reaction_.line : "");
@@ -1917,8 +2138,8 @@ void Shell::draw_screen(gfx::Canvas &canvas)
     status_.job_is_target = status_.job != nullptr && net_.activity == NetActivity::Portal &&
                             std::strcmp(status_.job, "Phone page") == 0;
     // A low battery (plan §3.6): radio work refused just now, else the level.
-    if (refused_) {
-        status_.job = "Charge me first";
+    if (notice_ != nullptr) {
+        status_.job = notice_;
     } else if (status_.job == nullptr && !state::radio_allowed(power_)) {
         status_.job = "Low battery";
     }
@@ -1942,6 +2163,28 @@ void Shell::draw_screen(gfx::Canvas &canvas)
         home.secondary_action = recording_ ? "Stop" : "Quick note";
         home.outfit = pet::outfit_for(today);
         home.occasion = today;
+        // The date needs a time zone too: in UTC it's the wrong day for hours.
+        // It costs no refresh of its own: Pip's blink redraws the page anyway.
+        char time[16];
+        char date[32];
+        char date_short[32];
+        if (local_time_known()) {
+            const state::CivilTime local = state::to_local(local_zone(), now);
+            const int32_t key = local.year * 10000 + local.month * 100 + local.day;
+            char day[24];
+            glance_month_day(key, day, sizeof(day));
+            state::format_clock(local, net_.twelve_hour, time, sizeof(time));
+            std::snprintf(date, sizeof(date), "%s, %s", glance_weekday(key), day);
+            std::snprintf(date_short, sizeof(date_short), "%.3s, %s", glance_weekday(key), day);
+            home.time = time;
+            home.date = date;
+            home.date_short = date_short;
+        }
+        // A book finished (or all but) isn't one to go on with.
+        if (reader_ && last_book_percent_ >= 0 && last_book_percent_ < kBookFinished) {
+            home.book_percent = last_book_percent_;
+            home.book_title = last_book_title_.c_str();
+        }
         draw_home_content(canvas, home, targets_);
         break;
     }
@@ -2018,6 +2261,9 @@ void Shell::draw_screen(gfx::Canvas &canvas)
             wifi_page_ = std::clamp(wifi_page_, 0, wifi_pages(view) - 1);
             view.page = wifi_page_;
             draw_wifi_content(canvas, view, targets_);
+            for (int i = 0; i < net::Listening::kNotable; ++i) {
+                drawn_networks_[i] = i < heard_.notable_count ? heard_.notable[i].key : 0;
+            }
         } else if (tool_ == Tool::Reader && reader_) {
             reader_->render(canvas, targets_, face());  // the library
         } else if (tool_ == Tool::Images && images_) {
@@ -2026,6 +2272,7 @@ void Shell::draw_screen(gfx::Canvas &canvas)
             view.sleep = screen_.sleep;
             view.sleep_picture = &screen_.picture;
             view.change = screen_.change;
+            view.pet_name = engine_.state().name.c_str();
             images_->render(canvas, targets_, view);  // the list
         } else if (tool_ == Tool::Nearby) {
             NearbyView view;
@@ -2036,6 +2283,7 @@ void Shell::draw_screen(gfx::Canvas &canvas)
             view.met = encounters_;
             view.now = wall_valid_ ? now : 0;
             view.confirm_reset = social_confirm_reset_;
+            view.pet_name = engine_.state().name.c_str();
             draw_nearby_content(canvas, view, targets_);
         } else if (tool_ == Tool::Journal) {
             JournalView view;
@@ -2051,12 +2299,14 @@ void Shell::draw_screen(gfx::Canvas &canvas)
             view.twelve_hour = net_.twelve_hour;
             view.now = wall_valid_ ? now : 0;
             view.rows_per_page = journal_rows_for(canvas);
+            view.brief = is_portrait(canvas);
             journal_page_ = std::clamp(journal_page_, 0, journal_pages(view) - 1);
             view.page = journal_page_;
             draw_journal_content(canvas, view, targets_);
         } else {
-            draw_tools_grid(canvas, targets_, notes_.has_value(), sudoku_.has_value(), life_.has_value(),
-                            reader_.has_value(), images_.has_value());
+            tool_status_ = {};
+            fill_tool_status(tool_status_, is_portrait(canvas));
+            draw_tools_grid(canvas, targets_, tool_status_);
         }
         break;
     case Tab::Settings:
@@ -2082,6 +2332,8 @@ void Shell::draw_screen(gfx::Canvas &canvas)
             view.portrait = screen_.portrait;
             view.turned = screen_.turned;
             view.outfits = screen_.outfits;
+            view.sound = screen_.sound;
+            view.sleep_minutes = screen_.sleep_minutes;
             view.keep_days = voice_settings_.keep_days;
             const int month = month_at(last_tick_ms_);
             view.usage_minutes =
@@ -2099,6 +2351,178 @@ void Shell::draw_screen(gfx::Canvas &canvas)
 
     draw_focus(canvas);
     hint_ = RefreshHint::None;
+}
+
+// The welcome's step under the status strip, which says how far along it is.
+void Shell::draw_welcome_screen(gfx::Canvas &canvas)
+{
+    const state::WelcomeStep step = engine_.state().welcome;
+    status_.title_is_back = step != state::WelcomeStep::Name;
+    status_.title = status_.title_is_back ? "← Back" : "Welcome";
+    std::snprintf(job_, sizeof(job_), "%d of %d", static_cast<int>(step), state::kWelcomeSteps);
+    status_.job = notice_ != nullptr ? notice_ : job_;
+    status_.job_is_target = false;
+    draw_status(canvas, status_, targets_);
+
+    WelcomeView view;
+    view.step = step;
+    view.pet_name = engine_.state().name.c_str();
+    view.fresh = engine_.state().boots <= kFreshBoots;
+    view.portrait = screen_.portrait;
+    view.net = &net_;
+    view.starting_setup = starting_setup_;
+    char clock[48];
+    char weather[64];
+    if (local_time_known()) {
+        const state::CivilTime local = state::to_local(local_zone(), wall(last_tick_ms_));
+        const int32_t key = local.year * 10000 + local.month * 100 + local.day;
+        char time[16];
+        char day[24];
+        state::format_clock(local, net_.twelve_hour, time, sizeof(time));
+        glance_month_day(key, day, sizeof(day));
+        std::snprintf(clock, sizeof(clock), "%s, %.3s, %s", time, glance_weekday(key), day);
+        view.clock = clock;
+    }
+    if (weather_.valid) {
+        std::snprintf(weather, sizeof(weather), "%d°", static_cast<int>(std::lround(weather_.temperature)));
+        view.weather = weather;
+    }
+    draw_welcome(canvas, view, targets_);
+}
+
+// The Tools tiles' second lines (2026-12-22): what's in each tool, from what
+// Pip already knows. Nothing here reads the card, a sensor or the radio.
+void Shell::fill_tool_status(ToolStatus &status, bool wide) const
+{
+    const int64_t now = wall(last_tick_ms_);
+    const auto s = [](int count) { return count == 1 ? "" : "s"; };
+
+    if (notes_ && book_ != nullptr) {
+        int lists = 0;
+        for (const notes::Entry &entry : book_->entries) {
+            lists += entry.kind == notes::Kind::List ? 1 : 0;
+        }
+        const int texts = static_cast<int>(book_->entries.size()) - lists;
+        if (lists > 0 && texts > 0) {
+            say(status, kToolNotes, "%d list%s, %d note%s", lists, s(lists), texts, s(texts));
+        } else if (lists > 0) {
+            say(status, kToolNotes, "%d list%s", lists, s(lists));
+        } else if (texts > 0) {
+            say(status, kToolNotes, "%d note%s", texts, s(texts));
+        } else {
+            say(status, kToolNotes, "Nothing yet");
+        }
+    }
+    if (reader_) {
+        if (last_book_percent_ >= 0) {
+            say(status, kToolReader, "%d%% read", last_book_percent_);
+        } else {
+            say(status, kToolReader, "No book yet");
+        }
+    }
+    if (images_) {
+        say(status, kToolImages, "Asleep: %s", screen_.sleep == state::SleepShow::Picture          ? "picture"
+                                       : screen_.sleep == state::SleepShow::PictureWithPip ? "both"
+                                       : screen_.sleep == state::SleepShow::Book           ? "book"
+                                                                                           : engine_.state().name.c_str());
+    }
+
+    // The sensor's last reading, or the history's newest; else the weather's.
+    env::Indoor indoor = indoor_;
+    if (!indoor.valid && wall_valid_ && history_ != nullptr) {
+        const int64_t slot = env::slot_of(now);
+        if (!env::reading_at(*history_, slot, indoor)) {
+            env::reading_at(*history_, slot - 1, indoor);
+        }
+    }
+    if (indoor.valid) {
+        const env::Units units = net_.fahrenheit ? env::Units::Fahrenheit : env::Units::Celsius;
+        say(status, kToolEnvironment, "%d° inside", static_cast<int>(std::lround(env::to_units(indoor.celsius, units))));
+    } else if (weather_.valid && wall_valid_ && now - weather_.as_of < 3 * 60 * 60) {
+        say(status, kToolEnvironment, "%d° outside", static_cast<int>(std::lround(weather_.temperature)));
+    } else {
+        say(status, kToolEnvironment, "Air and weather");
+    }
+
+    const int minutes = static_cast<int>(timer_.minutes_shown(now));
+    switch (timer_.phase()) {
+    case focus::Phase::Idle:
+        say(status, kToolFocus, "%d minutes", static_cast<int>(timer_.work_minutes()));
+        break;
+    case focus::Phase::Work:
+        say(status, kToolFocus, timer_.paused() ? "Paused at %d min" : "%d min left", minutes);
+        break;
+    case focus::Phase::Break:
+        say(status, kToolFocus, "Break, %d min", minutes);
+        break;
+    case focus::Phase::Done:
+        say(status, kToolFocus, "Done!");
+        break;
+    }
+
+    const int events = journal_ != nullptr ? static_cast<int>(journal_->events.size()) : 0;
+    int today = 0;
+    if (wall_valid_ && events > 0) {
+        const state::CivilTime local = state::to_local(local_zone(), now);
+        const int64_t midnight = now - (local.hour * 3600 + local.minute * 60 + local.second);
+        today = static_cast<int>(std::count_if(journal_->events.begin(), journal_->events.end(),
+                                               [&](const state::Event &event) { return event.at >= midnight; }));
+    }
+    if (today > 0) {
+        say(status, kToolJournal, "%d today", today);
+    } else if (events > 0) {
+        say(status, kToolJournal, "%d entr%s", events, events == 1 ? "y" : "ies");
+    } else {
+        say(status, kToolJournal, "Nothing yet");
+    }
+
+    if (sudoku_) {
+        const sudoku::Game &game = sudoku_->game();
+        if (game.active && !game.solved) {
+            int empty = 0;
+            for (int cell = 0; cell < sudoku::kCells; ++cell) {
+                empty += sudoku::digit_at(game, cell) == 0 ? 1 : 0;
+            }
+            constexpr const char *kLevelNames[] = {"Easy, ", "Medium, ", "Hard, "};
+            say(status, kToolSudoku, "%s%d to go", wide ? kLevelNames[static_cast<int>(game.level)] : "", empty);
+        } else {
+            say(status, kToolSudoku, "Pick a puzzle");
+        }
+    }
+    if (life_) {
+        const state::LifeGame &game = life_->game();
+        const bool begun = game.active && std::any_of(game.life, game.life + game.players,
+                                                      [&](int life) { return life != game.start; });
+        if (begun && game.players == 2) {
+            say(status, kToolLife, "%d / %d", game.life[0], game.life[1]);
+        } else if (begun && game.players == 3) {
+            say(status, kToolLife, "%d/%d/%d", game.life[0], game.life[1], game.life[2]);
+        } else if (begun) {
+            say(status, kToolLife, "%d/%d/%d/%d", game.life[0], game.life[1], game.life[2], game.life[3]);
+        } else {
+            say(status, kToolLife, "2 to 4 players");
+        }
+    }
+
+    const int met = static_cast<int>(engine_.state().networks_met);
+    if (met > 0 && wide) {
+        say(status, kToolWifi, "%d network%s met", met, s(met));
+    } else if (met > 0) {
+        say(status, kToolWifi, "%d met", met);
+    } else {
+        say(status, kToolWifi, "No scan yet");
+    }
+    // Visible costs battery, so the tile says when it's on.
+    const int friends = encounters_ != nullptr ? static_cast<int>(encounters_->size()) : 0;
+    if (social_discoverable_ && friends > 0) {
+        say(status, kToolNearby, "Visible, %d met", friends);
+    } else if (social_discoverable_) {
+        say(status, kToolNearby, "Visible");
+    } else if (friends > 0) {
+        say(status, kToolNearby, "%d friend%s met", friends, s(friends));
+    } else {
+        say(status, kToolNearby, "Nobody yet");
+    }
 }
 
 void Shell::draw_focus(gfx::Canvas &canvas)

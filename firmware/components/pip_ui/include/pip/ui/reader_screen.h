@@ -64,6 +64,7 @@ public:
     enum class Request : uint8_t {
         None,
         Library,   // the tool opened: close any open book, then Scan
+        Resume,    // Companion's Continue reading: open the book read last
         Scan,      // look for books on the card, then set_shelf()
         Open,      // open chosen(), then opened() or failed()
         Relayout,  // the text size changed: lay out the open book again
@@ -80,6 +81,9 @@ public:
     // On opening the tool: always the library, even with a book open (the
     // caller closes it, keeping its place).
     void reset();
+    // On Companion's Continue reading: the caller opens the book read last
+    // (or says on the library why it can't).
+    void resume();
     // Back one step. False when the shell should leave the tool.
     bool back();
     RefreshHint activate(int target);

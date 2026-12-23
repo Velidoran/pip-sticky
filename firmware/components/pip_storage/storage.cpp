@@ -10,6 +10,8 @@
 #include "esp_check.h"
 #include "esp_littlefs.h"
 #include "esp_log.h"
+#include "esp_partition.h"
+#include "pip/storage/record_file.h"
 
 namespace pip::storage {
 namespace {
@@ -17,27 +19,10 @@ namespace {
 constexpr char kTag[] = "storage";
 constexpr char kBasePath[] = "/data";
 constexpr char kPartition[] = "userdata";
-constexpr size_t kMaxRecordBytes = 64 * 1024;
 
 std::string path_of(const char *name, const char *suffix = "")
 {
     return std::string(kBasePath) + "/" + name + suffix;
-}
-
-std::string read_file(const std::string &path)
-{
-    FILE *file = std::fopen(path.c_str(), "rb");
-    if (file == nullptr) {
-        return {};
-    }
-    std::string contents;
-    char chunk[512];
-    size_t got = 0;
-    while ((got = std::fread(chunk, 1, sizeof(chunk), file)) > 0 && contents.size() < kMaxRecordBytes) {
-        contents.append(chunk, got);
-    }
-    std::fclose(file);
-    return contents;
 }
 
 bool exists(const std::string &path)
@@ -46,17 +31,51 @@ bool exists(const std::string &path)
     return stat(path.c_str(), &info) == 0;
 }
 
+// Whether the partition has held Pip's files: LittleFS keeps its superblock in
+// the first two blocks. One that can't be read may have, too.
+bool was_set_up()
+{
+    constexpr size_t kBlock = 4096;
+    const esp_partition_t *partition =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, kPartition);
+    for (size_t block = 0; partition != nullptr && block < 2; ++block) {
+        uint8_t start[kSuperblockBytes];
+        if (esp_partition_read(partition, block * kBlock, start, sizeof(start)) != ESP_OK ||
+            looks_like_littlefs(start, sizeof(start))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
-esp_err_t mount_userdata()
+Mount mount_userdata()
 {
     esp_vfs_littlefs_conf_t config = {};
     config.base_path = kBasePath;
     config.partition_label = kPartition;
-    config.format_if_mount_failed = true;
-    ESP_RETURN_ON_ERROR(esp_vfs_littlefs_register(&config), kTag, "mount %s", kPartition);
+    esp_err_t result = esp_vfs_littlefs_register(&config);
+    if (result == ESP_FAIL) {  // it didn't mount
+        if (was_set_up()) {
+            ESP_LOGE(kTag, "%s has files but doesn't mount; left as it is", kPartition);
+            return Mount::Damaged;
+        }
+        ESP_LOGW(kTag, "%s is new to Pip; formatting it", kPartition);
+        config.format_if_mount_failed = true;
+        result = esp_vfs_littlefs_register(&config);
+    }
+    if (result != ESP_OK) {
+        ESP_LOGE(kTag, "mount %s: %s", kPartition, esp_err_to_name(result));
+        return Mount::Failed;
+    }
     log_usage();
-    return ESP_OK;
+    return Mount::Ok;
+}
+
+esp_err_t erase_userdata()
+{
+    return esp_littlefs_format(kPartition);
 }
 
 esp_err_t write_atomic(const char *name, const std::string &contents)
@@ -93,6 +112,15 @@ esp_err_t replace(const char *name, const std::string &contents)
 std::vector<std::string> read_copies(const char *name)
 {
     return {read_file(path_of(name)), read_file(path_of(name, ".tmp")), read_file(path_of(name, ".bak"))};
+}
+
+bool keep_unreadable(const char *name)
+{
+    const int kept = set_aside(path_of(name));
+    if (kept > 0) {
+        ESP_LOGE(kTag, "%s is there but doesn't load; kept %d copies as .bad", name, kept);
+    }
+    return kept > 0;
 }
 
 esp_err_t append(const char *name, const std::string &text)

@@ -39,7 +39,10 @@ bool sleep_state_kept()
 
 const char *timer_kind_name(uint32_t kind)
 {
-    return kind == kTimerHistory ? "history" : kind == kTimerPicture ? "picture" : "full";
+    return kind == kTimerHistory   ? "history"
+           : kind == kTimerPicture ? "picture"
+           : kind == kTimerGlance  ? "new day"
+                                   : "full";
 }
 
 // Whether a timer wake at `at` should show the next sleep picture: one is
@@ -59,15 +62,28 @@ bool picture_turn_due(int64_t at)
 #endif
 }
 
+// Whether a timer wake at `at` should draw the sleep screen for a new day:
+// it shows a date, and that will be over.
+bool glance_wake_due(int64_t at)
+{
+#ifdef PIP_GLANCE_TEST
+    return s_sleep.glance.shown_date != 0;
+#else
+    return pip::ui::glance_due(s_sleep.glance, at);
+#endif
+}
+
 // Chooses the next timer wake and records it in RTC memory: the end of a
 // running session or break (a full wake, to chime), else the next half hour's
-// history reading (a quick wake, which may also change the sleep picture).
+// history reading (a quick wake, which may also change the sleep picture, or
+// after midnight the date on the sleep screen).
 // min_timer_s caps it for test builds, always as a full wake. Returns the
 // timer in seconds; 0 for none.
 //
 // s_sleep.flags says how the battery stood (plan §3.6): low, the pictures
-// stop changing; nearly empty, no timer wake at all, not even a session's
-// chime, so the panel isn't driven on what's left.
+// stop changing (the date still does, once a day: a wrong one is worse than
+// what a redraw costs); nearly empty, no timer wake at all, not even a
+// session's chime, so the panel isn't driven on what's left.
 uint32_t arm_wake(int64_t now, int64_t focus_due, uint32_t min_timer_s)
 {
     const bool flat = (s_sleep.flags & kSleepBatteryFlat) != 0;
@@ -81,6 +97,9 @@ uint32_t arm_wake(int64_t now, int64_t focus_due, uint32_t min_timer_s)
 #ifdef PIP_PICTURE_TEST
         history_s = kPictureTestWakeS;
 #endif
+#ifdef PIP_GLANCE_TEST
+        history_s = kGlanceTestWakeS;
+#endif
     }
     // At least 1 s, so a session ending this very second still wakes Pip to chime.
     const int64_t focus_s = focus_due > 0 && now > 0 && !flat ? std::max<int64_t>(1, focus_due - now) : 0;
@@ -91,7 +110,10 @@ uint32_t arm_wake(int64_t now, int64_t focus_due, uint32_t min_timer_s)
     } else if (history_s > 0) {
         timer_s = history_s;
         // Not while a session runs: its sleep screen counts the minutes.
-        kind = focus_due == 0 && !low && picture_turn_due(now + history_s) ? kTimerPicture : kTimerHistory;
+        kind = focus_due != 0                                    ? kTimerHistory
+               : !low && picture_turn_due(now + history_s) ? kTimerPicture
+               : glance_wake_due(now + history_s)          ? kTimerGlance
+                                                           : kTimerHistory;
     }
     if (min_timer_s > 0 && (timer_s == 0 || min_timer_s < timer_s)) {
         timer_s = min_timer_s;
@@ -158,7 +180,7 @@ void log_sleep_power(bool storage_ok)
     const double per_hour = asleep_s > 0 ? used / 10.0 / (asleep_s / 3600.0) : 0.0;
     char line[160];
     std::snprintf(line, sizeof(line),
-                  "last sleep: %" PRId64 " s, gauge %d -> %d (%.1f mAh, %.2f mAh/h), %u history wakes, %u picture "
+                  "last sleep: %" PRId64 " s, gauge %d -> %d (%.1f mAh, %.2f mAh/h), %u history wakes, %u redraw "
                   "wakes",
                   asleep_s, static_cast<int>(power.remaining), gauge.remaining, used / 10.0, per_hour,
                   static_cast<unsigned>(power.history_wakes), static_cast<unsigned>(power.picture_wakes));
@@ -221,6 +243,7 @@ void picture_wake()
                 pip::gfx::pack_gray(frame, pip::ui::picture_turn(info.portrait(), sleep.turned != 0), packed);
                 outcome = bsp::display_show_gray4(packed) == ESP_OK ? "the next picture" : "the panel failed";
                 std::snprintf(sleep.file, sizeof(sleep.file), "%s", next.c_str());
+                s_sleep.glance.shown_date = 0;  // whatever was there before, the picture has no date
             } else {
                 outcome = "none loaded";
             }
@@ -236,6 +259,72 @@ void picture_wake()
     ESP_LOGI(kTag, "picture wake: %s (%u on the card); %" PRIu32 " ms since reset; next timer %" PRIu32 " s (%s)",
              outcome, static_cast<unsigned>(sleep.count), esp_log_timestamp(), timer_s,
              timer_kind_name(s_sleep.timer_kind));
+    bsp::deep_sleep(timer_s);
+}
+
+// A timer wake that draws the snoozing-Pip sleep screen for a new day (plan
+// §4.5): the history reading, then the new date, the forecast for it if the
+// last one reached that far, and the same pinned list or note, all from RTC
+// memory. Like picture_wake() it skips storage, Wi-Fi and the shell, and it
+// doesn't need the card. Returns only when Pip should wake properly instead:
+// a button is down, or the clock can't be read.
+void glance_wake()
+{
+    if (bsp::board_init() != ESP_OK || bsp::buttons_init() != ESP_OK) {
+        return;
+    }
+    read_wall_clock();
+    if (!s_wall_valid || bsp::buttons_read() != 0) {
+        return;
+    }
+    pip::env::Indoor indoor;
+    if (bsp::sht40_init(bsp::sensor_bus()) == ESP_OK) {
+        indoor = read_indoor();
+    }
+    pip::env::record(s_sleep.history, wall_now(), indoor);
+
+    pip::ui::Glance &glance = s_sleep.glance;
+    int64_t today = wall_now();
+#ifdef PIP_GLANCE_TEST
+    today += static_cast<int64_t>(s_sleep.power.picture_wakes + 1) * 24 * 60 * 60;
+#endif
+    pip::ui::SleepView view;
+    if (bsp::fuel_gauge_init(bsp::sensor_bus()) == ESP_OK) {
+        const pip::state::BatteryReading battery = read_battery();
+        view.battery_percent = battery.percent;
+        s_sleep.flags = flags_for(pip::state::next_battery_level(level_from_flags(s_sleep.flags), battery));
+    }
+    // Run down while asleep: ask to be charged instead. No timer wake follows.
+    view.needs_charge = (s_sleep.flags & kSleepBatteryFlat) != 0;
+    char since[24];
+    pip::ui::glance_since(glance, s_sleep.power.slept_at, today, s_sleep.picture.since, since, sizeof(since));
+    view.since = since;
+    if (s_sleep.picture.outfit <= static_cast<uint8_t>(pip::pet::Outfit::Scarf)) {
+        view.outfit = static_cast<pip::pet::Outfit>(s_sleep.picture.outfit);  // as Pip fell asleep
+    }
+    view.glance = &glance;
+    view.now = today;
+
+    const char *outcome = "no panel";
+    auto *frame = static_cast<uint8_t *>(heap_caps_malloc(pip::gfx::kGrayFrameBytes, MALLOC_CAP_SPIRAM));
+    auto *packed = static_cast<uint8_t *>(heap_caps_malloc(pip::gfx::kGrayFrameBytes, MALLOC_CAP_SPIRAM));
+    if (frame != nullptr && packed != nullptr && bsp::display_init() == ESP_OK) {
+        const bool portrait = glance.portrait != 0;
+        pip::gfx::Canvas canvas(portrait ? pip::gfx::kScreenHeight : pip::gfx::kScreenWidth,
+                                portrait ? pip::gfx::kScreenWidth : pip::gfx::kScreenHeight, frame);
+        pip::ui::draw_sleep_screen(canvas, view);
+        pip::gfx::pack_gray(frame, pip::ui::picture_turn(portrait, glance.turned != 0), packed);
+        outcome = bsp::display_show_gray4(packed) == ESP_OK ? "drawn" : "the panel failed";
+        bsp::display_sleep();
+    }
+    heap_caps_free(frame);
+    heap_caps_free(packed);
+    // Even when it failed: try again tomorrow.
+    glance.shown_date = view.needs_charge ? 0 : pip::ui::glance_date(glance, today);
+    s_sleep.power.picture_wakes += 1;
+    const uint32_t timer_s = arm_wake(wall_now(), s_sleep.focus_due, 0);
+    ESP_LOGI(kTag, "new day wake: %s; %" PRIu32 " ms since reset; next timer %" PRIu32 " s (%s)", outcome,
+             esp_log_timestamp(), timer_s, timer_kind_name(s_sleep.timer_kind));
     bsp::deep_sleep(timer_s);
 }
 
@@ -256,6 +345,68 @@ void show_updating(const char *version)
     }
     heap_caps_free(frame);
     heap_caps_free(mono);
+}
+
+// Pip's memory (`userdata`) is there but doesn't mount. Nothing is touched
+// until the user chooses: OK restarts to try again, Up and Down held for 5 s
+// erase it. Left alone, Pip sleeps with the question on the panel, and any
+// button tries again. Called before the display task has started.
+[[noreturn]] void ask_about_memory()
+{
+    constexpr uint8_t kBoth = bsp::kButtonUp | bsp::kButtonDown;
+    constexpr int64_t kEraseHoldUs = 5 * 1000000;
+    constexpr int64_t kIdleUs = 2 * 60 * 1000000LL;
+    ESP_ERROR_CHECK(bsp::display_init());
+    ESP_ERROR_CHECK(bsp::buttons_init());
+    auto *frame = static_cast<uint8_t *>(heap_caps_malloc(pip::gfx::kGrayFrameBytes, MALLOC_CAP_SPIRAM));
+    auto *mono = static_cast<uint8_t *>(heap_caps_malloc(pip::gfx::kMonoFrameBytes, MALLOC_CAP_SPIRAM));
+    ESP_ERROR_CHECK(frame != nullptr && mono != nullptr ? ESP_OK : ESP_ERR_NO_MEM);
+    // Which way Pip is held is in the memory too: as a new Pip starts.
+    Canvas canvas(pip::gfx::kScreenHeight, pip::gfx::kScreenWidth, frame);
+    const auto show = [&] {
+        pip::gfx::pack_mono(frame, pip::ui::picture_turn(true, false), mono);
+        bsp::display_show_mono(mono, bsp::Refresh::MonoFull);
+    };
+    pip::ui::draw_memory_screen(canvas);
+    show();
+    ESP_LOGW(kTag, "asking what to do about the memory");
+    int64_t last_press = esp_timer_get_time();
+    int64_t both_since = 0;
+    bool ready = false;  // once the press that woke Pip is over
+    bool ok_down = false;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        const uint8_t held = bsp::buttons_read();
+        const int64_t now = esp_timer_get_time();
+        if (held != 0) {
+            last_press = now;
+        } else if (now - last_press > kIdleUs) {
+            ESP_LOGI(kTag, "no answer; sleeping");
+            bsp::display_sleep();
+            bsp::deep_sleep(0);
+        }
+        ready = ready || held == 0;
+        if (!ready) {
+            continue;
+        }
+        if (ok_down && held == 0) {
+            ESP_LOGI(kTag, "restarting to try the memory again");
+            esp_restart();
+        }
+        ok_down = held == bsp::kButtonOk;
+        both_since = held != kBoth ? 0 : both_since != 0 ? both_since : now;
+        if (both_since != 0 && now - both_since >= kEraseHoldUs) {
+            pip::ui::draw_message_screen(canvas, pip::ui::Expression::Happy, "Starting over...",
+                                         "I'll be a new Pip in a moment.");
+            show();
+#ifdef PIP_MEMORY_TEST
+            ESP_LOGW(kTag, "MEMORY TEST BUILD: nothing erased");
+#else
+            ESP_LOGW(kTag, "erasing the memory, as asked: %s", esp_err_to_name(pip::storage::erase_userdata()));
+#endif
+            esp_restart();
+        }
+    }
 }
 
 // Saves everything, leaves the sleep screen on the panel and deep-sleeps.
@@ -288,7 +439,7 @@ void show_updating(const char *version)
     if (storage_ok && shell.take_screen_changed()) {
         save_screen(shell);  // the next picture, or a choice made just now
     }
-    pip::net::shutdown(kNetShutdownMs);
+    const bool net_stopped = pip::net::shutdown(kNetShutdownMs);
     if (s_listen_session) {
         finish_listen_networks(shell, storage_ok);  // the session's new networks, counted before Pip's state is saved
     }
@@ -312,7 +463,11 @@ void show_updating(const char *version)
     if (storage_ok && s_life_unsaved) {
         save_life("sleep");
     }
-    const pip::gfx::Turn sleep_turn = shell.render_sleep(canvas, now_ms());
+    pip::gfx::Turn sleep_turn;
+    {
+        BookLock lock;  // the pinned list or note
+        sleep_turn = shell.render_sleep(canvas, now_ms());
+    }
     pip::services::display_force_full();  // the sleep image may stay up for hours: draw it clean
     pip::services::display_submit(canvas.data(), RefreshHint::Picture, 0, sleep_turn);  // snoozing Pip is in four grays
     // What timer wakes need to turn the pictures without the shell.
@@ -330,6 +485,7 @@ void show_updating(const char *version)
     std::snprintf(sleep.file, sizeof(sleep.file), "%s", after.picture.c_str());
     std::snprintf(sleep.since, sizeof(sleep.since), "%s", shell.asleep_since());
     sleep.outfit = static_cast<uint8_t>(shell.asleep_outfit());
+    std::memcpy(&s_sleep.glance, &shell.asleep_glance(), sizeof(s_sleep.glance));  // and to draw a new day
     // And what the battery has now, for the next wake's summary.
     bsp::FuelGaugeReading gauge;
     s_sleep.power.slept_at = asleep_at;
@@ -340,8 +496,15 @@ void show_updating(const char *version)
         ESP_LOGW(kTag, "sleep screen did not finish drawing");
     }
     bsp::display_sleep();
+    // A download, a note on its way or a capture may still have a file open if
+    // the network was slow to stop. Taking the card away then could crash Pip
+    // instead of putting it to sleep, so it stays mounted; sleep cuts its power.
     if (s_card) {
-        bsp::sd_unmount();
+        if (net_stopped || pip::net::shutdown_done(kNetLateMs)) {
+            bsp::sd_unmount();
+        } else {
+            ESP_LOGW(kTag, "the card is still in use; sleeping without unmounting it");
+        }
     }
     const int64_t now = s_wall_valid ? wall_now() : 0;
     const int64_t focus_due = s_timer.counting() && now > 0 ? now + s_timer.remaining_s(now) : 0;

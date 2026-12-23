@@ -25,6 +25,7 @@ struct JournalView {
     int64_t now = 0;  // 0 when the clock is unknown
     int page = 0;
     int rows_per_page = kJournalRowsPerPage;  // journal_rows_for() the canvas it goes on
+    bool brief = false;  // the short wording, for portrait's narrower rows
 };
 
 // How many timeline lines a page holds on this canvas.
@@ -42,8 +43,10 @@ struct JournalRow {
 // known time last.
 std::vector<JournalRow> journal_rows(const JournalView &view);
 int journal_pages(const JournalView &view);
-// "Focused for 25 minutes.", "Solved a Medium Sudoku in 12 minutes.", ...
-void describe_event(const state::Event &event, char *out, size_t size);
+// "Focused for 25 minutes.", "Solved a Medium Sudoku in 12 minutes.", ...;
+// `brief` where a long one has a shorter form ("Medium Sudoku in 12 min.").
+void describe_event(const state::Event &event, char *out, size_t size, bool brief = false,
+                    const char *pet_name = "Pip");
 // Journal v1 (plan §3.10): a summary of Pip's time together, then the timeline.
 void draw_journal_content(gfx::Canvas &canvas, const JournalView &view, HitList &targets);
 

@@ -76,6 +76,9 @@ std::string to_json(const PetState &state)
     if (state.tune_day != 0) {
         cJSON_AddNumberToObject(root.get(), "tune_day", state.tune_day);  // optional: older copies lack it
     }
+    if (state.welcome != WelcomeStep::Done) {
+        cJSON_AddNumberToObject(root.get(), "welcome", static_cast<int>(state.welcome));  // optional too
+    }
     char *text = cJSON_PrintUnformatted(root.get());
     std::string json = text != nullptr ? text : "";
     cJSON_free(text);
@@ -110,6 +113,12 @@ bool from_json(const std::string &json, PetState &state)
     if (parsed.name.empty() || parsed.name.size() > kMaxNameLength) {
         return false;
     }
+    // Only a backup edited by hand has a name Pip can't draw; the rest of it
+    // is still good (review finding 28, 2026-12-22).
+    parsed.name = clean_name(parsed.name);
+    if (parsed.name.empty() || !can_draw_name(parsed.name)) {
+        parsed.name = PetState().name;
+    }
 
     // Added in version 2; a version 1 copy keeps the defaults.
     if (version >= 2) {
@@ -130,8 +139,59 @@ bool from_json(const std::string &json, PetState &state)
         !read_count(root.get(), "tune_day", parsed.tune_day)) {
         return false;
     }
+    // Optional (2026-12-22, the welcome): absent is Done, and so is a step
+    // this version doesn't know.
+    if (cJSON_GetObjectItemCaseSensitive(root.get(), "welcome") != nullptr) {
+        uint32_t step = 0;
+        if (!read_count(root.get(), "welcome", step)) {
+            return false;
+        }
+        parsed.welcome = step <= kWelcomeSteps ? static_cast<WelcomeStep>(step) : WelcomeStep::Done;
+    }
     state = parsed;
     return true;
+}
+
+std::string clean_name(const std::string &text)
+{
+    std::string out;
+    size_t characters = 0;
+    bool space = false;
+    for (size_t at = 0; at < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[at]);
+        const size_t length = lead < 0x80 ? 1 : lead >= 0xC2 && lead < 0xE0 ? 2 : (lead & 0xF0) == 0xE0 ? 3
+                              : lead >= 0xF0 && lead < 0xF5                  ? 4
+                                                                             : 0;
+        bool whole = length > 0 && at + length <= text.size();
+        for (size_t i = 1; whole && i < length; ++i) {
+            whole = (static_cast<unsigned char>(text[at + i]) & 0xC0) == 0x80;
+        }
+        if (!whole) {
+            ++at;  // a stray byte
+            continue;
+        }
+        const auto second = length > 1 ? static_cast<unsigned char>(text[at + 1]) : 0;
+        const bool control = lead < 0x20 || lead == 0x7F || (lead == 0xC2 && second < 0xA0);
+        // Overlong forms, surrogates and beyond U+10FFFF.
+        const bool bad = (lead == 0xE0 && second < 0xA0) || (lead == 0xED && second >= 0xA0) ||
+                         (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second >= 0x90);
+        if (lead == ' ' || lead == '\t' || lead == '\n') {
+            space = !out.empty();
+        } else if (!control && !bad) {
+            const size_t extra = space ? 1 : 0;
+            if (characters + extra + 1 > kMaxNameCharacters || out.size() + extra + length > kMaxNameLength) {
+                break;
+            }
+            if (space) {
+                out += ' ';
+            }
+            out.append(text, at, length);
+            characters += extra + 1;
+            space = false;
+        }
+        at += length;
+    }
+    return out;
 }
 
 int load_newest(const std::vector<std::string> &copies, PetState &state)
@@ -149,6 +209,27 @@ int load_newest(const std::vector<std::string> &copies, PetState &state)
         state = best_state;
     }
     return best;
+}
+
+bool can_draw_name(const std::string &name)
+{
+    for (size_t at = 0; at < name.size();) {
+        const auto lead = static_cast<unsigned char>(name[at]);
+        if (lead < 0x80) {
+            if (lead < 0x20 || lead == 0x7F) {
+                return false;
+            }
+            at += 1;
+        } else if ((lead == 0xC2 || lead == 0xC3) && at + 1 < name.size()) {
+            at += 2;  // U+0080-U+00FF; clean_name() dropped the controls
+        } else if (name.compare(at, 3, "\u2018") == 0 || name.compare(at, 3, "\u2019") == 0 ||
+                   name.compare(at, 3, "\u2013") == 0) {
+            at += 3;  // what phones type for ' and -
+        } else {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace pip::state

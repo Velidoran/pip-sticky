@@ -71,6 +71,8 @@ public:
     uint32_t size() const { return source_.size(); }
     // Up to `want` bytes at `offset` (fewer at the end).
     std::string_view at(uint32_t offset, size_t want);
+    // Whether a read came up short since the last call: a card error.
+    bool take_failed();
 
 private:
     Source &source_;
@@ -78,6 +80,7 @@ private:
     uint32_t base_ = 0;
     size_t length_ = 0;
     bool loaded_ = false;
+    bool failed_ = false;
 };
 
 // Lays out the book text (text.h) into pages: greedy line filling, justified
@@ -114,6 +117,11 @@ private:
 // may stop it by returning false; the result is then empty.
 std::vector<Cursor> paginate(TextWindow &text, const Layout &layout,
                              const std::function<bool(uint32_t)> &progress = {});
+
+// Whether `pages` go to the end of the text, by laying out the last one. A
+// card error while paginating leaves them short, and Pip once kept such lists
+// (review finding 20, 2026-12-22).
+bool reaches_end(TextWindow &text, const Layout &layout, const std::vector<Cursor> &pages);
 
 // The page holding `offset`.
 size_t page_of(const std::vector<Cursor> &pages, uint32_t offset);

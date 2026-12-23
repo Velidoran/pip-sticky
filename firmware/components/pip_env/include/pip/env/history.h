@@ -28,7 +28,7 @@ int64_t slot_of(int64_t epoch);
 int64_t seconds_to_next_slot(int64_t epoch);
 
 // Records a reading taken at `epoch` (UTC seconds). Each half hour keeps its
-// first reading; one older than the day kept is dropped. True when recorded.
+// first reading; ones dated after `epoch` go (the clock was put back). True when recorded.
 bool record(History &history, int64_t epoch, const Indoor &reading);
 // Whether the half hour holding `epoch` has no reading yet.
 bool wants_reading(const History &history, int64_t epoch);

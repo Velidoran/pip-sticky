@@ -164,6 +164,36 @@ void Engine::wake(int64_t now, uint32_t random_seed)
     }
 }
 
+bool Engine::rename(const std::string &name)
+{
+    const std::string clean = state::clean_name(name);
+    if (clean.empty() || clean == state_.name || !state::can_draw_name(clean)) {
+        return false;
+    }
+    state_.name = clean;
+    if (state_.boots <= 1 && welcoming_) {
+        std::snprintf(line_, sizeof(line_), "Nice to meet you! I'm %s.", state_.name.c_str());
+    }
+    changed_ = true;
+    return true;
+}
+
+void Engine::set_welcome(state::WelcomeStep step)
+{
+    if (step != state_.welcome) {
+        state_.welcome = step;
+        changed_ = true;
+    }
+}
+
+Reaction Engine::on_welcomed(int64_t now)
+{
+    advance(now);
+    nudge(+8, +4);
+    std::snprintf(reaction_, sizeof(reaction_), "Yay! I'm so happy you're here.");
+    return {Expression::Happy, reaction_};
+}
+
 void Engine::pick_resting_line()
 {
     const char *line = nullptr;

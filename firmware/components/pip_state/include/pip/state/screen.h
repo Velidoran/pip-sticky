@@ -8,8 +8,9 @@
 // or portrait, each turnable for the other hand or the buttons' other side.
 // And what the screen shows while Pip sleeps (§4.5): snoozing Pip, a
 // picture, the picture with a small Pip, or the cover of the book being read;
-// whether the pictures on the card take turns; and whether Pip dresses up
-// around holidays (§3.11). Saved as screen.json (version 2; version 1 had no
+// whether the pictures on the card take turns; whether Pip dresses up around
+// holidays (§3.11); whether it makes sounds; and how long it stays awake
+// untouched. Saved as screen.json (version 2; version 1 had no
 // sleep choice); carried in backups.
 namespace pip::state {
 
@@ -45,6 +46,11 @@ bool picture_due(PictureChange change, int64_t shown_at, int64_t at);
 // be among them (it may have been deleted). "" when there are none.
 std::string next_picture(const std::vector<std::string> &names, const std::string &current);
 
+// How many minutes without a touch before Pip sleeps, as Settings offers them.
+// A book being read and the life counter stay on longer (main/app.h).
+inline constexpr int kSleepMinutes[] = {1, 3, 10};
+inline constexpr int kDefaultSleepMinutes = 3;
+
 struct ScreenPrefs {
     uint32_t seq = 0;       // grows with every save; the newest valid copy wins
     bool portrait = false;  // the whole UI held upright
@@ -53,6 +59,8 @@ struct ScreenPrefs {
     std::string picture;    // the sleep picture's file in pip/images; "" for none (kept while Book is shown)
     PictureChange change = PictureChange::Never;
     bool outfits = true;    // holiday outfits (Settings: Seasonal / Off)
+    bool sound = true;      // chimes, beeps and holiday tunes
+    int sleep_minutes = kDefaultSleepMinutes;  // one of kSleepMinutes
 };
 
 // A new Pip's screen, before anything is saved: upright, as Seeed's own

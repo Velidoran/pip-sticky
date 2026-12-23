@@ -109,11 +109,22 @@ bool Encounters::note(PeerKind kind, uint64_t peer_id, const std::string &name, 
             return true;
         }
         // Everything stored is newer than this sighting: drop it.
-        return true;
+        return false;
     }
 
     items_.push_back(fresh);
     sort_newest_first();
+    return true;
+}
+
+bool HelloLimit::allow(int64_t now_s)
+{
+    if (count_ == kPerHour && now_s - at_[next_] < 3600) {
+        return false;
+    }
+    at_[next_] = now_s;
+    next_ = (next_ + 1) % kPerHour;
+    count_ = std::min(count_ + 1, kPerHour);
     return true;
 }
 

@@ -55,6 +55,7 @@ public:
     bool take_changed();  // the game changed; the caller saves it
     Request take_request();
     bool in_game() const { return view_ == View::Game; }
+    const state::LifeGame &game() const { return game_; }
 
     struct Panel {
         gfx::Rect rect;

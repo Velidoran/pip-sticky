@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Pip's public source tree from this repository: the firmware, the host
 # build, the transcription bridge, the user and developer tools, the README with
-# its pictures (media/) and the license. The development logs, CLAUDE.md,
+# its pictures (media/), the change list and the license. The development logs, CLAUDE.md,
 # spikes, design mockups, reference archives and the Wi-Fi lab scripts stay out
 # (docs/SEEED_LISTING.md, "Release plan").
 #
@@ -9,7 +9,7 @@
 #   DEST     a new or empty directory
 #   VERSION  the release version, written to firmware/version.txt, which
 #            ESP-IDF uses as the app version when PROJECT_VER isn't set
-#            (default 0.9.0)
+#            (default 0.10.0)
 #   REF      the commit to export (default HEAD; uncommitted changes are not
 #            included), or WORKTREE for the files as they are now (tracked and
 #            new ones, not ignored ones): for trying the export out
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 dest="${1:?usage: tools/export_public.sh DEST [VERSION] [REF]}"
-version="${2:-0.9.0}"
+version="${2:-0.10.0}"
 ref="${3:-HEAD}"
 root="$(git rev-parse --show-toplevel)"
 
@@ -28,12 +28,13 @@ if [ -e "$dest" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
     exit 1
 fi
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
-    echo "export: '$version' isn't a version like 0.9.0" >&2
+    echo "export: '$version' isn't a version like 0.10.0" >&2
     exit 1
 fi
 
 include=(
     README.md
+    CHANGELOG.md
     LICENSE
     media
     .githooks/pre-commit

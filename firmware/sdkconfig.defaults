@@ -48,6 +48,10 @@ CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
 
 # Browsers send more header bytes than the default 512 (setup page).
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+# A page's server takes up to 10 sockets (7 browsers' connections and 3 of its
+# own), which was all of them: with two browsers open, the weather and the voice
+# notes could find none (docs/REVIEW_FINDINGS.md, finding 10).
+CONFIG_LWIP_MAX_SOCKETS=16
 # Bluetooth LE through NimBLE (Stage 1 companions, plan §4.2). The host's memory
 # lives in PSRAM so internal RAM stays for Wi-Fi, TLS and DMA. Legacy
 # advertising only; Wi-Fi/BLE software coexistence is enabled automatically.
@@ -55,3 +59,8 @@ CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# TLS working memory (about 40 KB while the weather is fetched) in PSRAM. It
+# was internal, and with the setup hotspot open that left 52 KB free
+# (docs/REVIEW_FINDINGS.md, finding 7).
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

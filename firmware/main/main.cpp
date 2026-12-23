@@ -18,6 +18,8 @@ extern "C" void app_main()
     if (wake == bsp::WakeReason::Timer && kept && s_sleep.timer_kind != kTimerFull) {
         if (s_sleep.timer_kind == kTimerPicture) {
             picture_wake();  // sleeps again, unless Pip should wake properly
+        } else if (s_sleep.timer_kind == kTimerGlance) {
+            glance_wake();
         } else {
             history_wake();
         }
@@ -28,6 +30,7 @@ extern "C" void app_main()
         // Reloaded from the image: start the picture's time and the battery count afresh.
         std::memset(&s_sleep.picture, 0, sizeof(s_sleep.picture));
         std::memset(&s_sleep.power, 0, sizeof(s_sleep.power));
+        std::memset(&s_sleep.glance, 0, sizeof(s_sleep.glance));
         s_sleep.power.remaining = -1;
         s_sleep.flags = 0;
     }
@@ -45,13 +48,26 @@ extern "C" void app_main()
     ESP_LOGE(kTag, "ROLLBACK TEST BUILD: failing on purpose before confirming this image");
     abort();
 #endif
+    // Every record is built from cJSON's small nodes, thousands for a large
+    // one: they go to PSRAM, so internal RAM stays for the radios.
+    cJSON_Hooks json_memory = {
+        [](size_t size) { return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }, std::free};
+    cJSON_InitHooks(&json_memory);
     read_wall_clock();
 
     static pip::pet::Engine engine(s_pet);
     s_book_lock = xSemaphoreCreateMutex();
     s_voice_lock = xSemaphoreCreateMutex();
     s_unnamed = esp_random() % 1000000;
-    const bool storage_ok = pip::storage::mount_userdata() == ESP_OK;
+    const pip::storage::Mount memory = pip::storage::mount_userdata();
+#ifdef PIP_MEMORY_TEST
+    ESP_LOGW(kTag, "MEMORY TEST BUILD: acting as if the memory doesn't open");
+    ask_about_memory();
+#endif
+    if (memory == pip::storage::Mount::Damaged) {
+        ask_about_memory();  // tries again after a restart, or starts over
+    }
+    const bool storage_ok = memory == pip::storage::Mount::Ok;
     if (kept) {
         s_history_unsaved = true;  // RTC memory has the newest copy; the next sleep saves it
     } else if (storage_ok) {
@@ -194,6 +210,7 @@ extern "C" void app_main()
     s_power = kept ? level_from_flags(s_sleep.flags) : pip::state::BatteryLevel::Unknown;
     apply_battery(shell, read_battery());
     shell.set_net(pip::net::status());
+    share_name(engine, shell);
     if (storage_ok) {
         load_screen(shell);
     }
@@ -305,7 +322,8 @@ extern "C" void app_main()
         return static_cast<int32_t>(at - now) > 0 ? at - now : 0;
     };
     auto idle_sleep_ms = []() {  // shell is static: no capture
-        return shell.life_open() ? kLifeIdleSleepMs : shell.reading() ? kReaderIdleSleepMs : kIdleSleepMs;
+        const uint32_t chosen = static_cast<uint32_t>(shell.screen().sleep_minutes) * 60 * 1000;
+        return std::max(chosen, shell.life_open() ? kLifeIdleSleepMs : shell.reading() ? kReaderIdleSleepMs : 0);
     };
     // Draws at once, for "getting ready" frames before the Reader's slow work.
     auto draw_now = [&canvas]() {
@@ -354,6 +372,9 @@ extern "C" void app_main()
         }
 #ifdef PIP_JOIN_TEST
         wait = std::min<uint32_t>(wait, 1000);
+#endif
+#ifdef PIP_COEX_TEST
+        wait = std::min<uint32_t>(wait, 250);
 #endif
         if (s_wall_valid) {
             if (pip::env::wants_reading(s_sleep.history, wall_now())) {
@@ -441,7 +462,7 @@ extern "C" void app_main()
             break;
         case pip::ui::Shell::NetRequest::StartCapture:
             ensure_card();  // the writer needs the card mounted; it stays so until sleep
-            pip::net::request_capture_start(shell.capture_filter(), shell.capture_index());
+            pip::net::request_capture_start(shell.capture_filter(), shell.capture_key());
             break;
         case pip::ui::Shell::NetRequest::StopCapture:
             pip::net::request_capture_stop();
@@ -464,10 +485,7 @@ extern "C" void app_main()
         switch (social) {
         case pip::ui::Shell::SocialRequest::SetDiscoverable:
             if (ensure_social()) {
-                const bool on = shell.discoverable_wanted();
-                // Visible also means open to meet: hello from other Pips is accepted (Stage 1 part 2).
-                pip::social::ble::set_discoverable(
-                    on, social_mood(), on ? pip::social::kFlagDiscoverable | pip::social::kFlagOpenToMeet : 0);
+                set_visible(shell.discoverable_wanted());
             }
             break;
         case pip::ui::Shell::SocialRequest::LookAround:
@@ -477,21 +495,14 @@ extern "C" void app_main()
             }
             break;
         case pip::ui::Shell::SocialRequest::ResetIdentity:
-            new_identity();
-            if (storage_ok) {
-                save_social();
-            }
-            if (s_social_started) {
-                pip::social::ble::set_identity(s_social_id, s_social_seed);
-            }
-            ESP_LOGI(kTag, "social: new identity");
+            change_identity(storage_ok);
             break;
         case pip::ui::Shell::SocialRequest::None:
             break;
         }
         // A finished look-around: when Visible, say hello to the Pips it heard
         // (Stage 1 part 2), then fold them all into the encounter journal.
-        if (s_scan_active && s_social_started && !pip::social::ble::scanning()) {
+        if (s_scan_active && !pip::social::ble::scanning()) {
             if (!s_greet_started && pip::social::ble::discoverable() && pip::social::ble::heard_count() > 0) {
                 s_greet_started = true;
                 pip::social::ble::start_greeting();
@@ -509,6 +520,9 @@ extern "C" void app_main()
                              pip::social::ble::scanning() || pip::social::ble::greeting(),
                              pip::social::ble::heard_count());
         }
+#ifndef PIP_COEX_TEST  // the test decides when Bluetooth is up
+        rest_social(shell);
+#endif
         const pip::net::Status status = pip::net::status();
         if (status.revision != last_net_revision) {
             last_net_revision = status.revision;
@@ -535,6 +549,10 @@ extern "C" void app_main()
             finish_listen_networks(shell, storage_ok);  // one count for the whole session
         }
         shell.set_net(status);
+#ifdef PIP_COEX_TEST
+        coex_test_tick(status);
+        last_input_at = now_ms();  // stays awake between trials
+#endif
 #ifdef PIP_HOP_TEST
         hop_test_tick(status);
         last_input_at = now_ms();  // stays awake between trials
@@ -543,6 +561,7 @@ extern "C" void app_main()
         if (net_busy) {
             last_input_at = now_ms();  // no idle sleep while setup or a sync runs
         }
+        share_name(engine, shell);
         take_synced_clock(shell);
         take_fetched_weather(shell, storage_ok);
 #ifdef PIP_JOIN_TEST

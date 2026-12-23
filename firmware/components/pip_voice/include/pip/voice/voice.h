@@ -71,6 +71,15 @@ std::string to_json(const Transcript &transcript);
 // False for anything malformed; the text is cut to kMaxTextBytes.
 bool from_json(const std::string &json, Transcript &out);
 
+// The transcript's file, given its path (…/v123.json). A power cut at any
+// moment leaves a whole copy: the new one is written and synced as v123.tmp,
+// the old one steps aside as v123.bak, and only then does the new one take its
+// place (review finding 27, 2026-12-22). FAT won't rename over a file.
+bool save_transcript(const std::string &path, const Transcript &transcript);
+// The first copy that loads, newest first.
+bool load_transcript(const std::string &path, Transcript &out);
+void delete_transcript(const std::string &path);
+
 struct Note {
     std::string name;
     int64_t created_at = 0;  // 0 when unknown

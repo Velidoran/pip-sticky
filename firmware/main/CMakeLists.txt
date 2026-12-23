@@ -50,6 +50,14 @@ if(PIP_PICTURE_TEST)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PIP_PICTURE_TEST=1)
 endif()
 
+# New day test: idf.py -B build-glance -DPIP_GLANCE_TEST=1 build
+# With a date on the sleep screen, every timer wake comes after 120 s and
+# draws it for the day after the last one, so the new date, the forecast and
+# "Asleep since" can be seen without waiting for midnight.
+if(PIP_GLANCE_TEST)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PIP_GLANCE_TEST=1)
+endif()
+
 # Low battery test: idf.py -B build-battery -DPIP_BATTERY_TEST=1 build
 # Pretends the battery starts at 20% on battery power and drops 3 points at
 # each reading, one a minute: low (no radio) after ~2 min, nearly empty (the
@@ -57,6 +65,14 @@ endif()
 # deep sleep, so a wake afterwards is still nearly empty.
 if(PIP_BATTERY_TEST)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PIP_BATTERY_TEST=1)
+endif()
+
+# Damaged memory test: idf.py -B build-memory -DPIP_MEMORY_TEST=1 build
+# Every boot asks what to do about a memory that doesn't open, as if userdata
+# were damaged. Nothing is erased: choosing to start over only restarts. Flash
+# the normal build back after.
+if(PIP_MEMORY_TEST)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PIP_MEMORY_TEST=1)
 endif()
 
 # Hopping detection test: idf.py -B build-hop -DPIP_HOP_TEST=1 build
@@ -68,6 +84,17 @@ endif()
 # after.
 if(PIP_HOP_TEST)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PIP_HOP_TEST=1)
+endif()
+
+# Wi-Fi joins with Bluetooth: idf.py -B build-coex -DPIP_COEX_TEST=1 build
+# Joins the saved Wi-Fi again and again with Bluetooth off, Visible, and up but
+# not advertising, in balanced turns, and logs "COEXTEST" lines. One try each,
+# with no clock, weather or voice notes. -DPIP_COEX_TEST=2 (build-beacons)
+# listens on channel 11 instead and counts the beacons it hears every 5 s, near
+# and far, with a 7 s recording every 150 s: a router beside Pip sends about 49
+# in 5 s for each network it carries. Flash the normal build back after.
+if(PIP_COEX_TEST)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PIP_COEX_TEST=${PIP_COEX_TEST})
 endif()
 
 # Wi-Fi join test: idf.py -B build-join -DPIP_JOIN_TEST=1 build

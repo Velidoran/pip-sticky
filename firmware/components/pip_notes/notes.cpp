@@ -173,6 +173,9 @@ std::string to_json(const Book &book)
     cJSON_AddNumberToObject(root.node, "v", kVersion);
     cJSON_AddNumberToObject(root.node, "seq", book.seq);
     cJSON_AddNumberToObject(root.node, "next_id", book.next_id);
+    if (book.pinned != 0) {
+        cJSON_AddNumberToObject(root.node, "pinned", book.pinned);  // since 2026-12-22; older firmware ignores it
+    }
     cJSON *entries = cJSON_AddArrayToObject(root.node, "entries");
     for (const Entry &entry : book.entries) {
         cJSON *e = cJSON_CreateObject();
@@ -286,6 +289,10 @@ bool from_json(const std::string &json, Book &book)
         }
         parsed.entries.push_back(std::move(entry));
     }
+    uint32_t pinned = 0;
+    if (get_id(root.node, "pinned", pinned) && find(parsed, pinned) != nullptr) {
+        parsed.pinned = pinned;
+    }
     // Ids are never reused; 0 means they ran out, and nothing more can be added.
     parsed.next_id = max_id == UINT32_MAX ? 0 : std::max(next_id, max_id + 1);
     book = std::move(parsed);
@@ -326,7 +333,8 @@ bool parse_edit(const std::string &json, Edit &edit)
         {"rename", Op::Rename, true, false},           {"set_body", Op::SetBody, true, false},
         {"add_items", Op::AddItems, true, false},      {"set_item", Op::SetItem, true, true},
         {"remove_item", Op::RemoveItem, true, true},   {"remove_entry", Op::RemoveEntry, true, false},
-        {"clear_done", Op::ClearDone, true, false},
+        {"clear_done", Op::ClearDone, true, false},    {"pin", Op::Pin, true, false},
+        {"unpin", Op::Unpin, true, false},
     };
     Edit parsed;
     bool known = false;
@@ -473,6 +481,9 @@ bool apply(Book &book, const Edit &edit, int64_t now, uint32_t *created)
         book.entries.erase(std::remove_if(book.entries.begin(), book.entries.end(),
                                           [&](const Entry &e) { return e.id == edit.entry; }),
                            book.entries.end());
+        if (book.pinned == edit.entry) {
+            book.pinned = 0;
+        }
         entry = nullptr;
         break;
     case Op::ClearDone: {
@@ -483,6 +494,16 @@ bool apply(Book &book, const Edit &edit, int64_t now, uint32_t *created)
         if (entry->items.size() == before) {
             return false;
         }
+        break;
+    }
+    case Op::Pin:
+    case Op::Unpin: {
+        const bool pinned = book.pinned == entry->id;
+        if (pinned == (edit.op == Op::Pin)) {
+            return false;  // already so
+        }
+        book.pinned = pinned ? 0 : entry->id;
+        entry = nullptr;  // its contents didn't change
         break;
     }
     }

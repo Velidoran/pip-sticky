@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="Firmware 0.9.0, experimental" src="https://img.shields.io/badge/firmware-0.9.0_experimental-3d3d3a?style=flat-square">
+  <a href="CHANGELOG.md"><img alt="Firmware 0.10.0, experimental" src="https://img.shields.io/badge/firmware-0.10.0_experimental-3d3d3a?style=flat-square"></a>
   <img alt="For the reTerminal Sticky" src="https://img.shields.io/badge/for-reTerminal_Sticky-3d3d3a?style=flat-square">
   <img alt="ESP32-S3" src="https://img.shields.io/badge/MCU-ESP32--S3-3d3d3a?style=flat-square">
   <img alt="ESP-IDF v5.4.4" src="https://img.shields.io/badge/ESP--IDF-v5.4.4-3d3d3a?style=flat-square">
@@ -47,9 +47,11 @@ own Wi-Fi, and voice notes go to your own transcription server.
   transmits while it listens.
 - **Pip meets Pip.** Two Pips that see each other over Bluetooth say hello and
   remember each other. Pip also recognizes Pwnagotchis from their beacons.
-- **Made for e-paper.** Fast partial refreshes while you work, a clean refresh
-  when you stop, and sleep screens of your own photos or the cover of the book
-  you're reading.
+- **Useful while it sleeps.** The sleep screen shows the date, the day's
+  forecast and one list or note you've pinned, and moves on to the new day by
+  itself at midnight. Or show your own photos, or the cover of your book.
+- **Made for e-paper.** Fast partial refreshes while you work, and a clean
+  refresh when you stop.
 
 ## Meet Pip
 
@@ -66,9 +68,21 @@ own Wi-Fi, and voice notes go to your own transcription server.
     <td align="center"><sub>Ten outfits, your birthday included</sub></td>
     <td align="center"><sub>Asleep, in four grays</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="media/screens/welcome.png" alt="The first screen of a new Pip: Hi, I'm Pip, I just hatched, what would you like to call me, with six names to tap" width="200"></td>
+    <td align="center"><img src="media/screens/continue-reading.png" alt="Pip's home screen with the time and date, and a Continue reading button for the book in progress" width="200"></td>
+    <td align="center"><img src="media/screens/sleep-day.png" alt="The sleep screen with the date, the forecast and a pinned shopping list beside a small sleeping Pip" width="200"></td>
+    <td align="center"><img src="media/screens/journal.png" alt="The Journal: a summary of your time together and a timeline of what happened" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The first run: give it a name</sub></td>
+    <td align="center"><sub>The time, and your book</sub></td>
+    <td align="center"><sub>Asleep: the day and a pinned list</sub></td>
+    <td align="center"><sub>A journal of your days</sub></td>
+  </tr>
 </table>
 
-Pip has a few traits of its own and a mood that drifts with what you do
+Call it Pip, or name it yourself. It has a few traits of its own and a mood that drifts with what you do
 together. It reacts when you tickle it, finish a focus session, solve a puzzle
 or spot new networks, welcomes you back after time away, and keeps a
 **Journal**: a
@@ -106,9 +120,10 @@ has met.
 
 - **Reader:** DRM-free EPUB and plain-text books from the microSD card, with
   chapters, bookmarks, four text sizes and covers. Your place is kept for
-  every book.
+  every book, and *Continue reading* on the home screen goes straight back.
 - **Notes:** lists with tick boxes, and notes, edited on the phone page or
-  filled by voice. Hold OK on most screens to record a voice note.
+  filled by voice. Hold OK on most screens to record a voice note. Pin one
+  list or note to show it while Pip sleeps.
 - **Images:** pictures you send from the phone page, shown full screen or as
   the sleep screen, changing at each sleep, hourly or daily if you like.
 - **Environment:** the temperature and humidity from Pip's own sensor, the
@@ -158,7 +173,7 @@ Only 2.4 GHz: the ESP32-S3 has no 5 GHz radio.
     <td align="center" width="25%"><img src="media/screens/phone-page.png" alt="The phone page screen: a QR code, the address and the PIN" width="200"></td>
     <td align="center" width="25%"><img src="media/screens/wifi-setup.png" alt="Wi-Fi setup: a QR code to join Pip's own hotspot, and a PIN" width="200"></td>
     <td align="center" width="25%"><img src="media/screens/tools.png" alt="The Tools grid: Notes, Reader, Images, Environment, Focus, Journal, Sudoku, Life counter, Wi-Fi and Nearby" width="200"></td>
-    <td align="center" width="25%"><img src="media/screens/settings.png" alt="Settings as a list: Wi-Fi, Clock, Screen, Voice notes, Phone page and About" width="200"></td>
+    <td align="center" width="25%"><img src="media/screens/settings.png" alt="Settings as a list: Wi-Fi, Clock, Screen, Sound and sleep, Voice notes, Phone page and About" width="200"></td>
   </tr>
   <tr>
     <td align="center"><sub>Scan, enter the PIN, done</sub></td>
@@ -170,11 +185,12 @@ Only 2.4 GHz: the ESP32-S3 has no 5 GHz radio.
 
 Pip serves a page on your own Wi-Fi while you ask it to. Scan the QR code on
 Pip's screen and enter the PIN, and from your phone or computer you can:
-- edit notes and lists, and turn voice notes into list items;
+- edit notes and lists, pin one to the sleep screen, and turn voice notes into
+  list items;
 - send books, and send pictures, which your browser crops and dithers to
   Pip's four grays first;
 - play, download and delete voice notes;
-- set the weather place, the time zone and your birthday;
+- set the weather place, the time zone, your birthday and Pip's name;
 - download Wi-Fi captures;
 - make or restore a backup;
 - install a firmware update.
@@ -185,8 +201,9 @@ Every screen above is drawn by Pip's own firmware code, built for Linux by
 
 ## Install
 
-**Status: 0.9.0, experimental.** It's tested on one Sticky. Expect rough
+**Status: 0.10.0, experimental.** It's tested on one Sticky. Expect rough
 edges, and please report them in the [issue tracker](https://github.com/Velidoran/pip-sticky/issues).
+What's new is in the [change list](CHANGELOG.md).
 
 ### From the Sticky Playground
 
@@ -195,11 +212,26 @@ connect the Sticky with a USB data cable, and choose **Connect & flash**
 (desktop Chrome or Edge). *Standard flash* writes Pip without erasing the
 rest of the flash; *Erase flash + flash* starts from scratch.
 
+New versions reach the Playground after Seeed's review, so it can be a version
+behind this page. If it still offers 0.9.0, install that, then update as below.
+
+### Updating from 0.9.0
+
+No cable needed, and Pip keeps its notes, settings and journal:
+1. Make a backup on the phone page first, to be safe.
+2. Download `pip_firmware.bin` from
+   [Pip 0.10.0](https://github.com/Velidoran/pip-sticky/releases/tag/v0.10.0).
+3. Choose it beside **Firmware** on the phone page. Pip checks it, restarts, and
+   goes back to the old version if the new one doesn't start.
+
+If your notes are very long (more than about 60 KB in all), update before
+adding more: 0.9.0 can lose them, and 0.10.0 fixes that.
+
 ### With esptool
 
-The files the Playground installs are in
-[Seeed's release of Pip 0.9.0](https://github.com/Seeed-Projects/reterminal-sticky-playground-registry/releases/tag/registry-pip-0.9.0),
-built from this source by Seeed's CI.
+All four files are in the
+[0.10.0 release](https://github.com/Velidoran/pip-sticky/releases/tag/v0.10.0),
+with their SHA-256 sums.
 
 Before replacing your current firmware, you can keep a copy of the whole flash:
 `tools/backup_stock_flash.sh` reads it (read-only) with `esptool`.
@@ -232,11 +264,17 @@ first if you want to keep them.
 
 ## First steps
 
-1. **Wi-Fi:** Settings → Wi-Fi → *Set up Wi-Fi*.
+A new Pip walks you through the start: its name, which way up you hold it,
+Wi-Fi and the buttons. Every step can be skipped, and Settings → About →
+*Welcome again* brings it back.
+
+1. **Wi-Fi:** in the welcome, or later under Settings → Wi-Fi → *Set up Wi-Fi*.
    - Pip starts its own setup hotspot. Scan the QR code on Pip's screen with
      your phone (or join the network shown), and the setup page opens.
      Otherwise go to `http://192.168.4.1`.
-   - Enter your Wi-Fi and the PIN from Pip's screen.
+   - Enter your Wi-Fi and the PIN from Pip's screen. The same page takes your
+     town for the weather and a name for Pip, and sets the time zone from your
+     phone.
    - Pip only works with **2.4 GHz** networks. It remembers up to four.
 2. **The phone page:** Settings → Phone page → *Open*. Scan its QR code, or go
    to `http://pip.local`, and enter the PIN from Pip's screen. On Android,
@@ -264,7 +302,8 @@ The buttons follow Seeed's own firmware:
 Touch works everywhere: tap buttons and tiles, and swipe across the screen to
 change tabs. Pip starts upright, as Seeed's firmware does; Settings → Screen
 turns it to landscape, or either way round. Pip also sleeps after 3 idle
-minutes.
+minutes; Settings → Sound and sleep makes that 1 or 10, and turns the chimes
+off.
 
 ## Services Pip talks to
 
@@ -295,9 +334,12 @@ Pip works without the internet. With Wi-Fi it uses:
   - If that eFuse block already holds another key, Pip leaves it alone and its
     Wi-Fi features stay off.
 - **The phone page** is open only while you've started it, on your own
-  network, and needs the PIN from Pip's screen. Firmware updates through it
-  are **not signed**: anyone with the PIN can install firmware. Only open it
-  on networks you trust.
+  network, and needs the PIN from Pip's screen. Five wrong tries end a PIN,
+  and after three PINs the page closes. Firmware updates through it are **not
+  signed**: anyone with the PIN can install firmware. Only open it on networks
+  you trust.
+- **A pinned list or note** can be read by anyone who sees the sleeping
+  screen. Nothing shows there until you pin it.
 - **The Wi-Fi tool's Listen view is passive.** Pip's radio receives only: it
   counts frames already in the air (busy channels, disconnects, handshakes)
   and can record them to a PCAP file on the card for Wireshark. It never
@@ -305,7 +347,7 @@ Pip works without the internet. With Wi-Fi it uses:
   only monitor networks you're entitled to, and check your local law.
 - **Nearby is opt-in.** Pip advertises over Bluetooth only while you've
   turned *Visible* on in the Nearby tool. It sends a random ID, which *New
-  identity* replaces.
+  identity* replaces, together with the Bluetooth address.
 
 ## Under the hood
 
@@ -352,8 +394,8 @@ host/build/pip_render host/out
 ```
 
 **Updating a running Pip** needs no cable. Install a new `pip_firmware.bin`
-from the phone page, or put it in `pip/update` on the card and restart Pip. A
-build that fails to start rolls back to the previous one.
+from the phone page, as above, or put it in `pip/update` on the card and
+restart Pip. A build that fails to start rolls back to the previous one.
 
 ## License
 

@@ -24,6 +24,7 @@ struct NearbyView {
     const social::Encounters *met = nullptr;
     int64_t now = 0;               // epoch seconds, 0 when the clock is unknown
     bool confirm_reset = false;    // the "new identity?" question is up
+    const char *pet_name = "Pip";
 };
 
 // The Nearby tool (plan §4.2, Stage 1 "Pip meets Pip"): Pip's own social

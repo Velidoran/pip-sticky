@@ -142,8 +142,16 @@ void draw_nearby(Canvas &canvas, const WifiView &view, HitList &targets)
         std::snprintf(line, sizeof(line), "%d network%s, %d new to Pip%s.", survey.found, survey.found == 1 ? "" : "s",
                       view.new_count, when);
     }
-    canvas.draw_text(kLeft, portrait ? kPortraitRowTop - 14 : 136, fit_text(line, fonts::ui_sans_20, right - kLeft).c_str(),
-                     fonts::ui_sans_20, Gray::Black);
+    if (portrait) {
+        // Beside the button: two lines, or one level with its label.
+        const int room = action_box(canvas).x - 16 - kLeft;
+        const bool one_line = gfx::text_width(fonts::ui_sans_20, line) <= room;
+        canvas.draw_wrapped(kLeft, one_line ? kPortraitActionY + 30 : kPortraitActionY + 18, room, 2, line,
+                            fonts::ui_sans_20, Gray::Black);
+    } else {
+        canvas.draw_text(kLeft, 136, fit_text(line, fonts::ui_sans_20, right - kLeft).c_str(), fonts::ui_sans_20,
+                         Gray::Black);
+    }
 
     const int per_page = std::max(1, view.rows_per_page);
     const int pages = wifi_pages(view);
@@ -341,16 +349,11 @@ void draw_capture(Canvas &canvas, const net::Listening &heard, net::CaptureFilte
         add_button(canvas, targets, kTargetWifiCapture, button, "Stop capture", true);
         char first[32];
         char second[32];
-        if (heard.capture_error) {
-            std::snprintf(first, sizeof(first), "Card error;");
-            std::snprintf(second, sizeof(second), "capture stopped.");
-        } else {
-            char size[20];
-            format_size(size, sizeof(size), heard.capture_bytes);
-            std::snprintf(first, sizeof(first), "%s: %u%s", filter_tag(heard.capture_filter),
-                          static_cast<unsigned>(heard.capture_records), heard.capture_dropped > 0 ? "*" : "");
-            std::snprintf(second, sizeof(second), "%s%s", size, heard.capture_files > 1 ? ", more" : "");
-        }
+        char size[20];
+        format_size(size, sizeof(size), heard.capture_bytes);
+        std::snprintf(first, sizeof(first), "%s: %u%s", filter_tag(heard.capture_filter),
+                      static_cast<unsigned>(heard.capture_records), heard.capture_dropped > 0 ? "*" : "");
+        std::snprintf(second, sizeof(second), "%s%s", size, heard.capture_files > 1 ? ", more" : "");
         canvas.draw_text(rest.x, rest.y + 18, fit_text(first, fonts::ui_sans_20, rest.w).c_str(), fonts::ui_sans_20,
                          Gray::Black);
         canvas.draw_text(rest.x, rest.y + 40, fit_text(second, fonts::ui_sans_20, rest.w).c_str(), fonts::ui_sans_20,
@@ -489,6 +492,24 @@ void draw_listen(Canvas &canvas, const WifiView &view, HitList &targets)
         std::snprintf(line, sizeof(line), "Nothing heard yet.");
     } else {
         std::snprintf(line, sizeof(line), "Busiest: channel %d, %u frames a second.", busiest, top_rate);
+    }
+    // A capture that didn't start, or ended by itself, says why here, above its button.
+    if (running && !heard.capturing && heard.capture_failure != net::CaptureFailure::None) {
+        const char *why = "No capture: that network is gone.";
+        switch (heard.capture_failure) {
+        case net::CaptureFailure::Card:
+            why = heard.capture_error ? "Capture ended: is the card full?" : "No capture: is a card in, with room?";
+            break;
+        case net::CaptureFailure::Memory:
+            why = "No capture: Pip is short on memory.";
+            break;
+        case net::CaptureFailure::Full:
+            why = "Capture ended: it reached 64 MB.";
+            break;
+        default:
+            break;
+        }
+        std::snprintf(line, sizeof(line), "%s", why);
     }
     canvas.draw_text(kLeft, at.caption_y, fit_text(line, fonts::ui_sans_20, chart.w).c_str(), fonts::ui_sans_20,
                      Gray::Black);

@@ -26,10 +26,13 @@ bool save_notes(const char *reason)
 void load_notes()
 {
     BookLock lock;
+    PsramFirst psram;  // a full book is hundreds of kilobytes of text
     const int used = pip::notes::load_newest(pip::storage::read_copies(kNotesRecord), s_book);
     if (used >= 0) {
         ESP_LOGI(kTag, "loaded notes seq=%" PRIu32 ": %u entries", s_book.seq,
                  static_cast<unsigned>(s_book.entries.size()));
+    } else {
+        pip::storage::keep_unreadable(kNotesRecord);
     }
 }
 
@@ -113,6 +116,8 @@ void load_journal()
     if (pip::state::load_newest(pip::storage::read_copies(kJournalRecord), s_journal) >= 0) {
         ESP_LOGI(kTag, "loaded the journal seq=%" PRIu32 ": %u events", s_journal.seq,
                  static_cast<unsigned>(s_journal.events.size()));
+    } else {
+        pip::storage::keep_unreadable(kJournalRecord);
     }
     // Pip's first day starts the timeline, for a Pip that hatched before the journal.
     if (!pip::state::has_event(s_journal, pip::state::EventKind::Hatched) && s_pet.hatched_at > 0) {
@@ -156,10 +161,15 @@ bool save_focus()
 
 void load_focus()
 {
+    const std::vector<std::string> copies = pip::storage::read_copies(kFocusRecord);
     if (!s_wall_valid) {
+        // No clock (a flat battery), so a saved session can't be placed in
+        // time. The next save must still count on from the last one, or the
+        // old record would win over it at the next wake.
+        s_focus_seq = pip::focus::newest_seq(copies);
         return;
     }
-    const int used = pip::focus::load_newest(pip::storage::read_copies(kFocusRecord), s_timer, s_focus_seq);
+    const int used = pip::focus::load_newest(copies, s_timer, s_focus_seq);
     if (used >= 0) {
         ESP_LOGI(kTag, "loaded focus seq=%" PRIu32 ": phase=%d paused=%d, %" PRIu32 " s left", s_focus_seq,
                  static_cast<int>(s_timer.phase()), s_timer.paused(), s_timer.remaining_s(wall_now()));
@@ -170,7 +180,9 @@ void play_holiday_tune(pip::pet::Occasion occasion)
 {
     const pip::pet::Note *notes = nullptr;
     const size_t count = pip::pet::occasion_tune(occasion, &notes);
-    ESP_LOGI(kTag, "holiday tune for %s: %u notes", pip::pet::occasion_name(occasion), static_cast<unsigned>(count));
+    // Not which occasion: on the user's birthday that, with the clock, would
+    // put the date in the log.
+    ESP_LOGI(kTag, "holiday tune: %u notes", static_cast<unsigned>(count));
     // The buzzer takes patterns of 8 and queues two behind the one playing.
     for (size_t first = 0; first < count; first += 8) {
         bsp::Tone tones[8];
@@ -211,6 +223,24 @@ void load_pet()
         ESP_LOGW(kTag, "no valid saved pet (copies %u/%u/%u bytes); starting fresh",
                  static_cast<unsigned>(copies[0].size()), static_cast<unsigned>(copies[1].size()),
                  static_cast<unsigned>(copies[2].size()));
+        pip::storage::keep_unreadable(kPetRecord);
+        s_pet.welcome = pip::state::WelcomeStep::Name;  // a new Pip introduces itself (plan §3.17)
+    }
+}
+
+// Pip's name goes round: from the setup page or the phone page into its state
+// and the screen, and from the state (the welcome renames Pip too) to the pages.
+void share_name(pip::pet::Engine &engine, pip::ui::Shell &shell)
+{
+    static std::string shared;
+    std::string name;
+    if (pip::net::take_name(name) && engine.rename(name)) {
+        shell.renamed();  // saved with the pet's other changes
+        ESP_LOGI(kTag, "Pip has a new name, from a page");
+    }
+    if (shared != s_pet.name) {
+        shared = s_pet.name;
+        pip::net::set_pet_name(shared);
     }
 }
 

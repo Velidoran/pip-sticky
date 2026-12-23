@@ -33,9 +33,10 @@ public:
     static constexpr size_t kMax = 64;
 
     // Record a sighting, merging by (kind, peer_id). A non-empty name replaces
-    // the stored one; an empty name keeps it. Returns true the first time a
-    // peer is seen (a new friend), false on a repeat. When the journal is full
-    // a genuinely new peer evicts the least-recently-seen record.
+    // the stored one; an empty name keeps it. Returns true when a new peer (a
+    // new friend) is stored, false on a repeat. When the journal is full a
+    // genuinely new peer evicts the least-recently-seen record; if they're all
+    // newer (no clock yet), it isn't stored, and doesn't count as met.
     bool note(PeerKind kind, uint64_t peer_id, const std::string &name, int8_t rssi, int64_t now);
 
     // Set the mutual state for a known peer. No effect if the peer is unknown.
@@ -55,6 +56,22 @@ public:
 private:
     void sort_newest_first();
     std::vector<Encounter> items_;  // kept sorted newest-first
+};
+
+// How many Pips new to this one may say hello in an hour. Anyone nearby can
+// forge hellos while Pip is Visible, and each new one takes a place in this
+// journal and an event in Pip's (review finding 14, 2026-12-22).
+class HelloLimit {
+public:
+    static constexpr int kPerHour = 6;
+    // Whether another new Pip is let in at `now_s`, seconds on a clock that
+    // only runs forward (uptime). A yes counts.
+    bool allow(int64_t now_s);
+
+private:
+    int64_t at_[kPerHour] = {};  // the last ones let in, a ring
+    int next_ = 0;
+    int count_ = 0;
 };
 
 }  // namespace pip::social

@@ -418,7 +418,7 @@ int main(int argc, char **argv)
     save("settings_saved");
 
     pip::ui::AboutInfo about;
-    about.firmware = "0.9.0";
+    about.firmware = "0.10.0";
     about.millivolts = 3951;
     about.card = true;
     shell.set_about(about);
@@ -689,6 +689,11 @@ int main(int argc, char **argv)
     tap_id(pip::ui::kTargetToolBase + pip::ui::kToolNearby, kZoneAt + 20);  // the Nearby tile
     shell.render(canvas);
     save("nearby");
+    tap_id(pip::ui::kTargetNearbyReset, kZoneAt + 20);
+    shell.render(canvas);
+    save("nearby_confirm");
+    tap_id(pip::ui::kTargetNearbyResetNo, kZoneAt + 20);
+    shell.render(canvas);
     shell.set_social(0x3f9a000000000000ULL, true, true, 1);  // looking around
     shell.render(canvas);
     save("nearby_looking");
@@ -1151,6 +1156,17 @@ int main(int argc, char **argv)
         shell.render(canvas);
         save("portrait_wifi_listen_capturing");
         heard.revision = 12;
+        heard.capture_failure = pip::net::CaptureFailure::Card;
+        shell.set_listening(heard, kNotesPortraitAt + 17);
+        shell.render(canvas);
+        save("portrait_wifi_listen_no_capture");
+        heard.revision = 14;
+        heard.capture_failure = pip::net::CaptureFailure::Full;
+        shell.set_listening(heard, kNotesPortraitAt + 17);
+        shell.render(canvas);
+        save("portrait_wifi_listen_capture_ended");
+        heard.revision = 15;
+        heard.capture_failure = pip::net::CaptureFailure::None;
         shell.set_listening(heard, kNotesPortraitAt + 17);
         shell.render(canvas);
         listening_net.revision += 1;
@@ -1195,6 +1211,11 @@ int main(int argc, char **argv)
     tap_id(pip::ui::kTargetToolBase + pip::ui::kToolNearby, kNotesPortraitAt + 21);
     shell.render(canvas);
     save("portrait_nearby");
+    tap_id(pip::ui::kTargetNearbyReset, kNotesPortraitAt + 21);
+    shell.render(canvas);
+    save("portrait_nearby_confirm");
+    tap_id(pip::ui::kTargetNearbyResetNo, kNotesPortraitAt + 21);
+    shell.render(canvas);
     shell.set_social(0x3f9a000000000000ULL, true, true, 1);  // looking around
     shell.render(canvas);
     save("portrait_nearby_looking");
@@ -1398,13 +1419,16 @@ int main(int argc, char **argv)
     shell.set_screen(upright);
     shell.render_sleep(canvas, kBatteryAt + 5);
     save("portrait_sleep_charge_me", true);
+    // Pip's memory doesn't open (review finding 26): drawn before the shell exists.
+    pip::ui::draw_memory_screen(canvas);
+    save("portrait_memory_question");
     shell.render(canvas);
     save("portrait_companion_low_battery");
 
     // Settings' Voice notes page (plan §4.1): this month's minutes and how long
     // used recordings are kept.
     shell.set_power(pip::state::BatteryLevel::Ok, kBatteryAt + 10);
-    shell.tick(kBatteryAt + 10 + pip::ui::Shell::kRefusedMs);  // "Charge me first" has gone
+    shell.tick(kBatteryAt + 10 + pip::ui::Shell::kNoticeMs);  // "Charge me first" has gone
     pip::voice::VoiceSettings voice_settings;
     voice_settings.keep_days = 30;
     pip::voice::add_usage(voice_settings, shell.month_at(kBatteryAt + 10), 23 * 60);
@@ -1482,6 +1506,223 @@ int main(int argc, char **argv)
         save("portrait_holiday_halloween_countdown");
         shell.set_screen(before);
         shell.render(canvas);
+    }
+
+    // The sleep screen with the date, the forecast and a pinned list or note
+    // (plan §4.5), both ways up; then without a clock, a long list, and as a
+    // timer wake draws it two days later.
+    {
+        namespace notes = pip::notes;
+        namespace ui = pip::ui;
+        const uint32_t at = kBatteryAt + 200 * 1000;
+        shell.set_wall_clock(kWallAtBoot + 3600 - at / 1000, true);
+        pip::state::ScreenPrefs prefs = shell.screen();
+        prefs.sleep = pip::state::SleepShow::Pip;
+        weather.days[0] = {2026, 11, 4, 2, 50.4f, 38.9f, 10};  // the sample's own days start on the 5th
+        weather.days[1] = {2026, 11, 5, 61, 45.2f, 35.4f, 70};
+        weather.days[2] = {2026, 11, 6, 3, 44.8f, 35.1f, 20};
+        weather.day_count = 3;
+        shell.set_weather(weather);
+        const auto pin = [&](const char *title) {
+            for (const notes::Entry &entry : book.entries) {
+                if (entry.title == title) {
+                    notes::Edit e;
+                    e.op = notes::Op::Pin;
+                    e.entry = entry.id;
+                    notes::apply(book, e, kWallAtBoot);
+                    break;
+                }
+            }
+            shell.notes_updated();
+        };
+        const auto both_ways = [&](const char *name) {
+            for (bool portrait : {false, true}) {
+                prefs.portrait = portrait;
+                shell.set_screen(prefs);
+                shell.render_sleep(canvas, at);
+                save(((portrait ? std::string("portrait_sleep_") : std::string("sleep_")) + name).c_str(), true);
+            }
+        };
+        both_ways("today");
+        pin("Shopping");
+        both_ways("pinned");
+        pin("Weekend");
+        both_ways("pinned_note");
+        pin("Books to read");
+        both_ways("pinned_done");
+        uint32_t long_list = 0;
+        notes::Edit e;
+        e.op = notes::Op::AddList;
+        e.title = "Packing for the long weekend away";
+        notes::apply(book, e, kWallAtBoot, &long_list);
+        e.op = notes::Op::AddItems;
+        e.entry = long_list;
+        e.text = "Passport and the train tickets, printed twice\nRain jacket\nFlask\nSpare batteries\nMap\nSmall notebook\n"
+                 "Head torch\nSocks\nToothbrush\nPhone charger\nSunglasses\nA good book\nSnacks\nFirst-aid kit";
+        e.has_text = true;
+        notes::apply(book, e, kWallAtBoot);
+        pin("Packing for the long weekend away");
+        both_ways("pinned_long");
+        ui::SleepView later;
+        const ui::Glance glance = shell.asleep_glance();
+        char since[24];
+        const int64_t slept_at = kWallAtBoot + 3600;
+        later.now = slept_at + 24 * 3600;
+        ui::glance_since(glance, slept_at, later.now, shell.asleep_since(), since, sizeof(since));
+        later.since = since;
+        later.battery_percent = 81;
+        later.glance = &glance;
+        ui::draw_sleep_screen(canvas, later);
+        save("portrait_sleep_next_day", true);
+        for (bool portrait : {false, true}) {  // the longest forecast there is
+            ui::Glance storm = glance;
+            for (ui::GlanceDay &day : storm.days) {
+                day.code = 96;
+                day.rain = 0;
+                day.high = -10;
+                day.low = -14;
+            }
+            later.glance = &storm;
+            canvas.set_shape(portrait ? 480 : 800, portrait ? 800 : 480);
+            ui::draw_sleep_screen(canvas, later);
+            save(portrait ? "portrait_sleep_storm" : "sleep_storm", true);
+        }
+        shell.set_wall_clock(0, false);
+        both_ways("pinned_no_clock");
+        // The Pin button, on the list it's for.
+        shell.set_wall_clock(kWallAtBoot + 3600 - at / 1000, true);
+        for (bool portrait : {false, true}) {
+            prefs.portrait = portrait;
+            shell.set_screen(prefs);
+            shell.render(canvas);
+            tap_id(ui::kTargetTabBase + 1, at + 10);
+            shell.render(canvas);
+            tap_id(ui::kTargetToolBase + ui::kToolNotes, at + 11);
+            shell.render(canvas);
+            save(portrait ? "portrait_notes_pinned" : "notes_pinned");
+            tap_id(ui::kTargetNotesRowBase + 0, at + 12);
+            shell.render(canvas);
+            save(portrait ? "portrait_notes_list_pinned" : "notes_list_pinned");
+            tap_id(ui::kTargetNotesPin, at + 13);  // unpin...
+            shell.render(canvas);
+            tap_id(ui::kTargetNotesPin, at + 14);  // ...and pin again: the status strip says what it does
+            shell.render(canvas);
+            save(portrait ? "portrait_notes_just_pinned" : "notes_just_pinned");
+            shell.tick(at + 15 + ui::Shell::kNoticeMs);
+            shell.render(canvas);
+        }
+    }
+
+    // The everyday screens (2026-12-22): Companion with the clock and a book to
+    // go on with, on a plain day and a holiday, and Sound and sleep.
+    {
+        namespace ui = pip::ui;
+        uint32_t at = kBatteryAt + 300 * 1000;
+        const int64_t plain_day = pip::state::to_epoch({2026, 11, 11, 19, 5, 0});
+        const int64_t holiday = pip::state::to_epoch({2026, 12, 25, 15, 26, 0});
+        pip::state::ScreenPrefs prefs = shell.screen();
+        for (bool portrait : {false, true}) {
+            const std::string way = portrait ? "portrait_" : "";
+            prefs.portrait = portrait;
+            shell.set_screen(prefs);
+            shell.set_last_book("Moby Dick; Or, The Whale", 34);
+            at += portrait ? 60 * 1000 : 0;  // past what Pip said on the last screen
+            for (bool festive : {false, true}) {
+                shell.set_wall_clock((festive ? holiday : plain_day) - at / 1000, true);
+                shell.tick(at);
+                shell.tick(at + 20000);  // any reaction is over
+                shell.render(canvas);
+                tap_id(ui::kTargetTabBase + 0, at + 20001);
+                shell.render(canvas);
+                save((way + (festive ? "companion_book_holiday" : "companion_book")).c_str());
+            }
+            tap_id(ui::kTargetTabBase + 1, at + 20002);
+            shell.render(canvas);
+            save((way + "tools_status").c_str());
+            shell.voice_noted(false, at + 20003);  // the longest thing Pip says
+            tap_id(ui::kTargetTabBase + 0, at + 20004);
+            shell.render(canvas);
+            save((way + "companion_book_long").c_str());
+            shell.set_last_book("", -1);
+            shell.render(canvas);
+            save((way + "companion_no_book").c_str());
+            tap_id(ui::kTargetTabBase + 2, at + 20005);
+            shell.render(canvas);
+            save((way + "settings_sound_row").c_str());
+            tap_id(ui::kTargetSoundPage, at + 20006);
+            shell.render(canvas);
+            save((way + "settings_sound").c_str());
+            tap_id(ui::kTargetSound, at + 20007);
+            shell.render(canvas);
+            tap_id(ui::kTargetSleepAfter + 2, at + 20008);
+            shell.render(canvas);
+            save((way + "settings_sound_off").c_str());
+            tap_id(ui::kTargetSound, at + 20009);
+            shell.render(canvas);
+            tap_id(ui::kTargetSleepAfter + 1, at + 20010);
+            shell.render(canvas);
+        }
+    }
+
+    // The welcome a new Pip gives (2026-12-22, plan §3.17), on a Pip of its own.
+    for (bool portrait : {false, true}) {
+        namespace ui = pip::ui;
+        using Step = pip::state::WelcomeStep;
+        const std::string way = portrait ? "portrait_" : "";
+        pip::state::PetState hatchling;
+        hatchling.welcome = Step::Name;
+        pip::pet::Engine young(hatchling);
+        young.wake(0, 7);
+        pip::focus::Timer idle;
+        static std::optional<ui::Shell> fresh;  // a big hit list: off the stack
+        fresh.emplace(young, idle);
+        pip::state::ScreenPrefs prefs = pip::state::fresh_screen();
+        prefs.portrait = portrait;
+        fresh->set_screen(prefs);
+        fresh->set_battery(82);
+        ui::NetView net;
+        net.revision = 1;
+        net.ready = true;
+        net.twelve_hour = true;
+        const auto shot = [&](const char *name) {
+            fresh->set_net(net);
+            ++net.revision;
+            fresh->render(canvas);
+            save((way + name).c_str());
+        };
+        shot("welcome_name");
+        young.rename("Mochi");
+        shot("welcome_name_mochi");
+        young.set_welcome(Step::Hold);
+        shot("welcome_hold");
+        young.set_welcome(Step::Wifi);
+        shot("welcome_wifi");
+        net.activity = pip::net::Activity::Setup;
+        std::snprintf(net.hotspot, sizeof(net.hotspot), "Pip-k4wd");
+        std::snprintf(net.passphrase, sizeof(net.passphrase), "h7mq-2vxe-pw9c");
+        std::snprintf(net.pin, sizeof(net.pin), "402817");
+        std::snprintf(net.setup_line, sizeof(net.setup_line), "Waiting for your details on the page.");
+        shot("welcome_wifi_setup");
+        net.setup = pip::net::SetupState::Partly;
+        net.wifi_saved = true;
+        std::snprintf(net.networks[0], sizeof(net.networks[0]), "Willow Lane");
+        std::snprintf(net.setup_line, sizeof(net.setup_line), "Online, but the town didn't work. See the page.");
+        shot("welcome_wifi_no_town");
+        net.activity = pip::net::Activity::Off;
+        shot("welcome_online_bare");
+        net.setup = pip::net::SetupState::Done;
+        std::snprintf(net.zone_name, sizeof(net.zone_name), "America/New_York");
+        std::snprintf(net.zone_rule, sizeof(net.zone_rule), "STD+5DST+4,M3.2.0/2,M11.1.0/2");
+        std::snprintf(net.place, sizeof(net.place), "Springfield, Illinois, United States");
+        pip::env::Weather weather;
+        weather.valid = true;
+        weather.temperature = 50;
+        weather.units = pip::env::Units::Fahrenheit;
+        fresh->set_weather(weather);
+        fresh->set_wall_clock(pip::state::to_epoch({2026, 11, 11, 19, 5, 0}), true);
+        shot("welcome_online");
+        young.set_welcome(Step::Buttons);
+        shot("welcome_buttons");
     }
 
     return failures == 0 ? 0 : 1;

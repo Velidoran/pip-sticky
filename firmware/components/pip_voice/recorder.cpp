@@ -24,7 +24,11 @@ namespace pip::voice {
 namespace {
 
 constexpr char kTag[] = "voice";
+// Written to the card in pieces this big, or half that and so on when internal
+// RAM has no block so large: the setup hotspot leaves it in smaller ones
+// (2026-12-22). Speech is only 32 KB a second, so the smallest keeps up too.
 constexpr size_t kChunk = 32 * 1024;
+constexpr size_t kLeastChunk = 4 * 1024;
 constexpr size_t kRingBytes = 256 * 1024;  // 8 s of audio
 constexpr uint32_t kDmaFrames = 512;       // samples per DMA buffer: 32 ms
 constexpr uint32_t kDmaBuffers = 8;
@@ -32,7 +36,8 @@ constexpr int64_t kSyncEveryUs = 2000000;
 
 i2s_chan_handle_t s_rx = nullptr;
 RingbufHandle_t s_ring = nullptr;
-uint8_t *s_stage = nullptr;  // internal DMA RAM, kChunk bytes
+uint8_t *s_stage = nullptr;  // internal DMA RAM, s_chunk bytes
+size_t s_chunk = 0;
 size_t s_fill = 0;
 bool s_first_flush = true;
 int s_fd = -1;
@@ -128,12 +133,12 @@ void writer_task(void *)
             continue;
         }
         size_t size = 0;
-        void *item = xRingbufferReceiveUpTo(s_ring, &size, pdMS_TO_TICKS(20), kChunk - s_fill);
+        void *item = xRingbufferReceiveUpTo(s_ring, &size, pdMS_TO_TICKS(20), s_chunk - s_fill);
         if (item != nullptr) {
             std::memcpy(s_stage + s_fill, item, size);
             s_fill += size;
             vRingbufferReturnItem(s_ring, item);
-            if (s_fill == kChunk) {
+            if (s_fill == s_chunk) {
                 flush_stage();
             }
         }
@@ -218,12 +223,26 @@ bool recorder_start(const char *path)
     if (s_recording) {
         return false;
     }
-    s_stage = static_cast<uint8_t *>(heap_caps_malloc(kChunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    // The microphone first: its small DMA buffers must fit whatever else does.
+    const bool channel = open_channel();
+    for (s_chunk = kChunk; channel && s_chunk >= kLeastChunk; s_chunk /= 2) {
+        s_stage = static_cast<uint8_t *>(heap_caps_malloc(s_chunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (s_stage != nullptr) {
+            break;
+        }
+    }
     s_ring = xRingbufferCreateWithCaps(kRingBytes, RINGBUF_TYPE_BYTEBUF, MALLOC_CAP_SPIRAM);
-    if (s_stage == nullptr || s_ring == nullptr || !open_channel()) {
-        ESP_LOGE(kTag, "no memory or I2S channel for recording");
+    if (s_stage == nullptr || s_ring == nullptr) {
+        ESP_LOGE(kTag, "can't record: microphone %s, card buffer %s, ring %s; internal RAM %u bytes free, largest block %u",
+                 channel ? "ok" : "failed", s_stage != nullptr ? "ok" : "failed", s_ring != nullptr ? "ok" : "failed",
+                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)),
+                 static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)));
         release();
         return false;
+    }
+    if (s_chunk < kChunk) {
+        ESP_LOGI(kTag, "internal RAM is short: writing to the card %u KB at a time",
+                 static_cast<unsigned>(s_chunk / 1024));
     }
     s_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0664);
     if (s_fd < 0) {

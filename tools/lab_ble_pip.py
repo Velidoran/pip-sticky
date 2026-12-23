@@ -161,7 +161,10 @@ class Advertisement(dbus.service.Object):
     def properties(self):
         # BlueZ adds the Flags AD; with the service data that's 31 bytes.
         data = dbus.Dictionary({SERVICE_UUID: dbus.Array(self.payload, signature="y")}, signature="sv")
-        return {ADVERTISEMENT: {"Type": "peripheral", "ServiceData": data}}
+        # Every 200 ms, as Pip does. BlueZ's own 1.28 s is slow enough for a
+        # Look around (30% listening for 8 s) to miss it about one time in nine.
+        return {ADVERTISEMENT: {"Type": "peripheral", "ServiceData": data,
+                                "MinInterval": dbus.UInt32(200), "MaxInterval": dbus.UInt32(200)}}
 
     @dbus.service.method(PROPERTIES, in_signature="s", out_signature="a{sv}")
     def GetAll(self, interface):

@@ -10,7 +10,7 @@
 
 // The Settings tab: a list of sections, as Seeed's own firmware and CrossPoint
 // have theirs (the user's choice, 2026-11-23), each opening its page: Wi-Fi,
-// Clock, Screen, Voice notes, Phone page and About.
+// Clock, Screen, Sound and sleep, Voice notes, Phone page and About.
 namespace pip::ui {
 
 // The network service's status (pip/net/status.h), read as is.
@@ -48,8 +48,13 @@ inline constexpr int kTargetPhoneOpen = 434;  // start the phone page (kTargetPh
 inline constexpr int kTargetPhoneBack = 435;
 inline constexpr int kTargetAboutPage = 436;
 inline constexpr int kTargetAboutBack = 437;
+inline constexpr int kTargetSoundPage = 438;  // Sound and sleep
+inline constexpr int kTargetSound = 439;      // chimes and beeps on or off
+inline constexpr int kTargetSleepAfter = 440;  // + index in state::kSleepMinutes
+inline constexpr int kTargetSoundBack = 443;
+inline constexpr int kTargetWelcomeAgain = 444;  // About: the welcome once more (plan §3.17)
 
-enum class SettingsPage : uint8_t { List, Wifi, Clock, Screen, Voice, Phone, About };
+enum class SettingsPage : uint8_t { List, Wifi, Clock, Screen, Sound, Voice, Phone, About };
 
 // What the About page shows that only the device knows; main sets it.
 struct AboutInfo {
@@ -74,6 +79,8 @@ struct SettingsView {
     bool portrait = false;        // how Pip is held now
     bool turned = false;
     bool outfits = true;          // Pip dresses up around holidays and birthdays
+    bool sound = true;            // chimes and beeps
+    int sleep_minutes = 3;        // untouched this long, Pip sleeps
     int keep_days = 0;            // recordings whose text was used are kept this long; 0 for always
     int usage_minutes = -1;       // transcribed this month; -1 when the clock is unknown
     // About
@@ -86,7 +93,9 @@ struct SettingsView {
 
 void draw_settings_content(gfx::Canvas &canvas, const SettingsView &view, HitList &targets);
 
-// Shown while the setup hotspot runs: its name, passphrase and PIN.
-void draw_setup_content(gfx::Canvas &canvas, const NetView &net, HitList &targets);
+// Shown while the setup hotspot runs: its name, passphrase and PIN. The
+// welcome gives its own button in place of Cancel (Done, once Pip is online).
+void draw_setup_content(gfx::Canvas &canvas, const NetView &net, HitList &targets, int button = kTargetSetupCancel,
+                        const char *label = nullptr);
 
 }  // namespace pip::ui

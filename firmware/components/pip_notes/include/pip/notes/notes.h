@@ -40,6 +40,7 @@ struct Book {
     uint32_t seq = 0;  // increases with every change; loading prefers the highest valid copy
     uint32_t next_id = 1;
     std::vector<Entry> entries;  // oldest first; screens show the newest first
+    uint32_t pinned = 0;  // the entry shown while Pip sleeps (plan §4.5); 0 for none
 };
 
 std::string to_json(const Book &book);
@@ -54,7 +55,19 @@ int load_newest(const std::vector<std::string> &copies, Book &book);
 
 // --- Edits ------------------------------------------------------------------------
 
-enum class Op : uint8_t { AddList, AddNote, Rename, SetBody, AddItems, SetItem, RemoveItem, RemoveEntry, ClearDone };
+enum class Op : uint8_t {
+    AddList,
+    AddNote,
+    Rename,
+    SetBody,
+    AddItems,
+    SetItem,
+    RemoveItem,
+    RemoveEntry,
+    ClearDone,
+    Pin,    // in place of any other: one entry is pinned at a time
+    Unpin,  // only when that entry is the pinned one
+};
 
 struct Edit {
     Op op = Op::AddList;

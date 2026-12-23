@@ -17,6 +17,7 @@ bool web_edit_notes(const std::string &json, std::string &notes)
         return false;
     }
     BookLock lock(pdMS_TO_TICKS(kNotesWebWaitMs));
+    PsramFirst psram;
     if (!lock.held || !pip::notes::apply(s_book, edit, wall_now())) {
         return false;
     }

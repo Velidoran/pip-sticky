@@ -1,6 +1,6 @@
 idf_component_register(
-    SRCS "storage.cpp"
+    SRCS "storage.cpp" "record_file.cpp"
     INCLUDE_DIRS "include"
     REQUIRES esp_common
-    PRIV_REQUIRES log vfs
+    PRIV_REQUIRES log vfs esp_partition
 )

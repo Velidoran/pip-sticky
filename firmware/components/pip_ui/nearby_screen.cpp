@@ -70,15 +70,15 @@ void draw_bars(Canvas &canvas, int right, int baseline, int level)
     }
 }
 
-void draw_reset_confirm(Canvas &canvas, const Rect &area, HitList &targets)
+void draw_reset_confirm(Canvas &canvas, const Rect &area, const char *pet_name, HitList &targets)
 {
     const int cx = area.x + area.w / 2;
-    canvas.draw_text(area.x + 24, area.y + area.h / 2 - 60, "Give Pip a new identity?", fonts::ui_sans_bold_22,
-                     Gray::Black);
-    canvas.draw_text(area.x + 24, area.y + area.h / 2 - 24, "Pips who have met Pip won't recognise it, and",
-                     fonts::ui_sans_20, Gray::Black);
-    canvas.draw_text(area.x + 24, area.y + area.h / 2 + 2, "Pip starts fresh. The Pips met are kept.", fonts::ui_sans_20,
-                     Gray::Black);
+    const std::string ask = std::string("Give ") + pet_name + " a new identity?";
+    canvas.draw_text(area.x + 24, area.y + area.h / 2 - 60,
+                     fit_text(ask, fonts::ui_sans_bold_22, area.w - 48).c_str(), fonts::ui_sans_bold_22, Gray::Black);
+    canvas.draw_wrapped(area.x + 24, area.y + area.h / 2 - 24, area.w - 48, 2,
+                        "Other Pips will meet it as if for the first time. The list of Pips met is kept.",
+                        fonts::ui_sans_20, Gray::Black);
     const int by = area.y + area.h / 2 + 40;
     add_button(canvas, targets, kTargetNearbyResetYes, {cx - 200, by, 180, 48}, "New identity", true);
     add_button(canvas, targets, kTargetNearbyResetNo, {cx + 20, by, 120, 48}, "Keep it", false);
@@ -94,7 +94,7 @@ void draw_nearby_content(Canvas &canvas, const NearbyView &view, HitList &target
     const int right = area.x + area.w - kMargin;
 
     if (view.confirm_reset) {
-        draw_reset_confirm(canvas, area, targets);
+        draw_reset_confirm(canvas, area, view.pet_name, targets);
         return;
     }
 

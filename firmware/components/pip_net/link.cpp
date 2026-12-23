@@ -135,6 +135,10 @@ bool link_connect(const WifiDetails &wifi, uint32_t timeout_ms, const volatile b
         }
         if (bits & kDropped) {
             reason = s_reason;
+#ifdef PIP_COEX_TEST
+            ESP_LOGI("net", "COEXTEST   dropped at %u ms, reason %d",
+                     static_cast<unsigned>((esp_timer_get_time() - start) / 1000), reason);
+#endif
         }
         vTaskDelay(pdMS_TO_TICKS(500));
     }

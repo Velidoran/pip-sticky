@@ -103,6 +103,52 @@ bool ensure_social()
     return s_social_started;
 }
 
+// Visible also means open to meet: hello from other Pips is accepted (Stage 1
+// part 2).
+void set_visible(bool on)
+{
+    pip::social::ble::set_discoverable(
+        on, social_mood(), on ? pip::social::kFlagDiscoverable | pip::social::kFlagOpenToMeet : 0);
+}
+
+// *New identity*. Bluetooth restarts with it, because that also makes a new
+// address and ends any connection: under the old address, anyone nearby could
+// tell the two identities are one Pip (review finding 9, 2026-12-22). A
+// look-around under way ends with what it has heard.
+void change_identity(bool storage_ok)
+{
+    new_identity();
+    if (storage_ok) {
+        save_social();
+    }
+    if (s_social_started) {
+        const bool visible = pip::social::ble::discoverable();
+        pip::social::ble::stop();
+        s_social_started = false;
+        if (visible && ensure_social()) {
+            set_visible(true);
+        }
+    }
+    ESP_LOGI(kTag, "social: new identity");
+}
+
+// Takes Bluetooth down once nothing uses it: the Nearby tool is closed, Pip
+// isn't Visible, and no look-around or hello is under way. It used to stay up
+// until sleep, holding internal RAM that Wi-Fi setup and captures need (review
+// finding 7, 2026-12-22).
+void rest_social(const pip::ui::Shell &shell)
+{
+    if (!s_social_started || s_scan_active || shell.nearby_open() || pip::social::ble::discoverable() ||
+        pip::social::ble::scanning() || pip::social::ble::greeting()) {
+        return;
+    }
+    const int64_t start = esp_timer_get_time();
+    pip::social::ble::stop();
+    s_social_started = pip::social::ble::ready();
+    ESP_LOGI(kTag, "social: BLE off in %" PRId64 " ms; internal RAM %u KB free", (esp_timer_get_time() - start) / 1000,
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+}
+
 // Drains the sightings from a finished look-around (and its hellos) into the
 // encounter journal, logging a new Pip to the Journal. A Pip this one said
 // hello to is a mutual meeting (plan §4.2, Stage 1 part 2). Counts only reach
@@ -146,21 +192,29 @@ void collect_greetings(pip::ui::Shell &shell)
     if (n == 0) {
         return;
     }
+    static pip::social::HelloLimit new_hellos;
     int met_new = 0;
+    int ignored = 0;
     for (size_t i = 0; i < n; ++i) {
+        if (s_encounters.find(pip::social::PeerKind::Pip, hellos[i].pip_id) == nullptr &&
+            !new_hellos.allow(esp_timer_get_time() / 1000000)) {
+            ++ignored;
+            continue;
+        }
         if (s_encounters.note(pip::social::PeerKind::Pip, hellos[i].pip_id, "", hellos[i].rssi, wall_now())) {
             ++met_new;
         }
         s_encounters.set_mutual(pip::social::PeerKind::Pip, hellos[i].pip_id, pip::social::Mutual::Yes);
     }
-    if (s_journal_ok) {
+    if (s_journal_ok && ignored < static_cast<int>(n)) {
         save_encounters();
     }
     if (met_new > 0) {
         add_event(shell, {wall_now(), pip::state::EventKind::MetPip,
                           static_cast<int32_t>(s_encounters.size()), 0});
     }
-    ESP_LOGI(kTag, "social: %u Pip(s) said hello (%d new)", static_cast<unsigned>(n), met_new);
+    ESP_LOGI(kTag, "social: %u Pip(s) said hello (%d new, %d over the hour's limit)", static_cast<unsigned>(n),
+             met_new, ignored);
 }
 
 // Drains Pwnagotchi peers heard while listening (plan §4.2, Stage 2) into the

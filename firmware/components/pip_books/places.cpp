@@ -1,6 +1,7 @@
 #include "pip/books/places.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "cJSON.h"
 
@@ -9,6 +10,7 @@ namespace {
 
 constexpr int kVersion = 1;
 constexpr size_t kIdLength = 16;
+constexpr size_t kMaxTitle = 512;  // bytes; a longer one isn't kept
 
 bool valid_id(std::string_view id)
 {
@@ -46,6 +48,9 @@ void remember(ReaderState &state, std::string_view id, uint32_t offset, uint32_t
     it->offset = text_size > 0 ? std::min(offset, text_size - 1) : 0;
     it->text_size = text_size;
     it->opened = ++state.clock;
+    if (state.last != id) {
+        state.last_title.clear();  // another book's; the caller knows the new one
+    }
     state.last = std::string(id);
 }
 
@@ -126,6 +131,9 @@ std::string to_json(const ReaderState &state)
     cJSON_AddNumberToObject(root, "size", state.size);
     cJSON_AddBoolToObject(root, "clockwise", state.clockwise);
     cJSON_AddStringToObject(root, "last", state.last.c_str());
+    if (!state.last_title.empty() && state.last_title.size() <= kMaxTitle) {
+        cJSON_AddStringToObject(root, "title", state.last_title.c_str());
+    }
     cJSON_AddNumberToObject(root, "clock", state.clock);
     cJSON *places = cJSON_AddArrayToObject(root, "places");
     for (const Place &p : state.places) {
@@ -175,6 +183,10 @@ bool from_json(std::string_view json, ReaderState &state)
     const cJSON *last = cJSON_GetObjectItemCaseSensitive(root, "last");
     if (cJSON_IsString(last) && valid_id(last->valuestring)) {
         out.last = last->valuestring;
+        const cJSON *title = cJSON_GetObjectItemCaseSensitive(root, "title");
+        if (cJSON_IsString(title) && std::strlen(title->valuestring) <= kMaxTitle) {
+            out.last_title = title->valuestring;
+        }
     }
     const cJSON *item = nullptr;
     size_t marks_left = ReaderState::kMaxAllMarks;

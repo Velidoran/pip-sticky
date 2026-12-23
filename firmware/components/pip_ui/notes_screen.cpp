@@ -19,6 +19,7 @@ namespace fonts = gfx::fonts;
 constexpr int kLeft = 24;
 constexpr int kHeaderButtonY = 58;
 constexpr int kHeaderButtonH = 52;
+constexpr int kPinW = 112;
 constexpr int kRowsTop = 118;
 constexpr int kBannerBottom = 178;     // rows start here below the phone-page banner
 constexpr int kLineHeight = 38;        // a note's text
@@ -199,6 +200,15 @@ RefreshHint NotesScreen::activate(int target, int64_t now)
         book_changed();
         return RefreshHint::Page;
     }
+    case kTargetNotesPin: {
+        notes::Edit edit;
+        edit.op = book_.pinned == entry_id_ ? notes::Op::Unpin : notes::Op::Pin;
+        edit.entry = entry_id_;
+        if (notes::apply(book_, edit, now)) {
+            changed_ = true;
+        }
+        return RefreshHint::Small;
+    }
     default:
         break;
     }
@@ -304,6 +314,14 @@ void NotesScreen::add_pager(Canvas &canvas, HitList &targets, int pages, int rig
                      Gray::Black);
 }
 
+int NotesScreen::add_pin(Canvas &canvas, HitList &targets, const notes::Entry &entry, int right)
+{
+    const bool pinned = book_.pinned == entry.id;
+    const Rect box = {right - kPinW, kHeaderButtonY, kPinW, kHeaderButtonH};
+    add_button(canvas, targets, kTargetNotesPin, box, pinned ? "Pinned" : "Pin", pinned);
+    return box.x - 16;
+}
+
 void NotesScreen::render(Canvas &canvas, const PortalView &portal, HitList &targets)
 {
     if (view_ != View::Index && open_entry() == nullptr) {
@@ -397,13 +415,17 @@ void NotesScreen::render_index(Canvas &canvas, const PortalView &portal, HitList
         }
         const notes::Entry &entry = book_.entries[count - 1 - index];  // newest first
         const int y = first_row + row * kRowHeight;
-        char detail[32];
+        char detail[48];
+        const char *pinned = entry.id == book_.pinned ? "pinned · " : "";
         if (entry.kind == notes::Kind::Note) {
-            std::snprintf(detail, sizeof(detail), "note");
+            std::snprintf(detail, sizeof(detail), "%snote", pinned);
         } else if (entry.items.empty()) {
-            std::snprintf(detail, sizeof(detail), "empty list");
+            std::snprintf(detail, sizeof(detail), "%sempty list", pinned);
         } else if (notes::open_items(entry) == 0) {
-            std::snprintf(detail, sizeof(detail), "all done");
+            std::snprintf(detail, sizeof(detail), "%sall done", pinned);
+        } else if (pinned[0] != '\0') {
+            std::snprintf(detail, sizeof(detail), "%s%u left", pinned,
+                          static_cast<unsigned>(notes::open_items(entry)));
         } else {
             std::snprintf(detail, sizeof(detail), "%u of %u left", static_cast<unsigned>(notes::open_items(entry)),
                           static_cast<unsigned>(entry.items.size()));
@@ -441,7 +463,7 @@ void NotesScreen::render_list(Canvas &canvas, const notes::Entry &list, HitList 
                            "Clear ticked", false);
             }
             add_pager(canvas, targets, pages, right_, footer_y());
-            draw_title(canvas, list.title, right_);
+            draw_title(canvas, list.title, add_pin(canvas, targets, list, right_));
         } else {
             if (ticked > 0) {
                 add_button(canvas, targets, kTargetNotesClear, {right_ - 190, kHeaderButtonY, 190, kHeaderButtonH},
@@ -449,7 +471,7 @@ void NotesScreen::render_list(Canvas &canvas, const notes::Entry &list, HitList 
                 right = right_ - 206;
             }
             add_pager(canvas, targets, pages, right, kHeaderButtonY);
-            draw_title(canvas, list.title, right - (pages > 1 ? 200 : 16));
+            draw_title(canvas, list.title, add_pin(canvas, targets, list, right - (pages > 1 ? 200 : 0)));
         }
     }
 
@@ -484,10 +506,10 @@ void NotesScreen::render_note(Canvas &canvas, const notes::Entry &note, HitList 
     page_ = std::min(page_, pages - 1);
     if (portrait_) {
         add_pager(canvas, targets, pages, right_, footer_y());
-        draw_title(canvas, note.title, right_);
+        draw_title(canvas, note.title, add_pin(canvas, targets, note, right_));
     } else {
         add_pager(canvas, targets, pages, right_, kHeaderButtonY);
-        draw_title(canvas, note.title, pages > 1 ? right_ - 200 : right_);
+        draw_title(canvas, note.title, add_pin(canvas, targets, note, pages > 1 ? right_ - 200 : right_));
     }
     for (int i = 0; i < note_lines_; ++i) {
         const int index = page_ * note_lines_ + i;

@@ -55,6 +55,67 @@ bool check_zone(const char *name, const char *rule);
 // that month can have (February 29 too), or 0 and 0 for none.
 bool check_birthday(int month, int day);
 
+// The PIN on Pip's screen, as a page checks it. Five wrong ones use it up: it
+// stops working at once, and the caller shows a new one. After three used up,
+// the phone page closes, so guessing gets 15 tries in a million, not days of
+// them (review finding 4, 2026-12-22). Not thread-safe: the pages hold their lock.
+class PinGuard {
+public:
+    static constexpr int kTries = 5;
+    static constexpr int kUsedUpMax = 3;
+    enum class Answer : uint8_t { Right, Wrong, UsedUp };
+
+    void open(const char *pin);    // a page opens: nothing counted yet
+    void renew(const char *pin);   // a new PIN for a page that's open; what's counted stays
+    void close();                  // no PIN is right any more
+    Answer check(const char *pin);
+    // True once after the PIN was used up: time to show a new one.
+    bool take_used_up();
+    bool locked() const { return used_up_ >= kUsedUpMax; }
+
+private:
+    char pin_[8] = "";
+    int wrong_ = 0;
+    int used_up_ = 0;
+    bool renew_ = false;
+};
+
+// When the setup hotspot closes: 10 minutes after it opened or the last try
+// ended, or a minute after a try that worked, so the page can show the result.
+// Each new try starts this again, so a second one is never cut off by the
+// first one's minute (review finding 12, 2026-12-22). Times are esp_timer's.
+class SetupWindow {
+public:
+    static constexpr int64_t kOpenUs = 10 * 60 * 1000000LL;
+    static constexpr int64_t kLingerUs = 60 * 1000000LL;
+    enum class End : uint8_t { None, TimedOut, Done };
+
+    void open(int64_t now);
+    void tried(int64_t now, bool worked);  // a try with the page's details ended
+    End check(int64_t now) const;          // Done once any try worked
+    bool worked() const { return any_worked_; }
+
+private:
+    int64_t since_ = 0;
+    bool last_worked_ = false;
+    bool any_worked_ = false;
+};
+
+// The setup page's temperature units. The page also sends the ones it showed
+// ("had"), so Pip can tell a choice from what was there already. True when
+// they were changed.
+bool units_changed(const char *body, bool &fahrenheit);
+
+// The phone page takes a backup of at most this many bytes. More than the
+// largest one Pip makes: a notes book at every limit (test_large_notes).
+inline constexpr size_t kMaxBackupBytes = 1536 * 1024;
+
+// {"error":"..."} for a page, with whatever is in the message escaped.
+std::string error_json(const char *message);
+
+// Text for a page's HTML, in an element or a quoted attribute.
+std::string html_escape(const std::string &text);
+
 // The text of a Wi-Fi QR code (WIFI:T:WPA;S:<name>;P:<passphrase>;;), with
 // \ ; , : and " escaped, which phone cameras read to join a network.
 std::string wifi_qr_payload(const char *name, const char *passphrase);

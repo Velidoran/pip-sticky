@@ -14,6 +14,9 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#ifdef PIP_COEX_TEST
+#include "esp_wifi.h"
+#endif
 #include "esp_netif_sntp.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -25,6 +28,7 @@
 #include "pip/env/weather.h"
 #include "pip/net/wire.h"
 #include "pip/notes/notes.h"
+#include "pip/state/pet_state.h"
 
 namespace pip::net {
 namespace {
@@ -36,8 +40,6 @@ constexpr char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";  // no i, l, o, 
 constexpr uint32_t kJoinTimeoutMs = 20000;
 constexpr uint32_t kRejoinPauseMs = 3000;  // radio off before the one retry
 constexpr uint32_t kSntpTimeoutMs = 10000;
-constexpr int64_t kSetupWindowUs = 10 * 60 * 1000000LL;
-constexpr int64_t kLingerUs = 60 * 1000000LL;  // keeps the result page reachable after a success
 constexpr int64_t kPortalIdleUs = 10 * 60 * 1000000LL;  // the phone page closes after this long unused
 constexpr size_t kWeatherMaxBytes = 16 * 1024;
 constexpr size_t kPlaceMaxBytes = 8 * 1024;
@@ -70,6 +72,9 @@ bool s_place_fahrenheit = false;
 bool s_place_ok = false;
 char s_place_result[80] = "";
 
+std::string s_pet_name = "Pip";  // under s_lock, like the new one below
+std::string s_new_name;          // from a page, for the main loop; empty when none
+
 std::atomic<bool> s_restart{false};  // a firmware upload finished
 std::atomic<int> s_forget_slot{-1};    // the network ForgetNetwork erases
 Survey s_survey;                       // the last scan, under s_lock
@@ -78,7 +83,7 @@ std::atomic<int> s_listen_pin{0};      // the channel to stay on; 0 to hop
 // A capture the UI asked to start while listening: the filter, and the notable
 // row for a one-network capture (-1: not one-network). Read by run_listen.
 std::atomic<int> s_capture_filter{-1};  // -1: no start pending; else a CaptureFilter
-std::atomic<int> s_capture_index{-1};   // the notable row for OneNetwork
+std::atomic<uint32_t> s_capture_key{0};  // the network for OneNetwork (NotableNetwork::key)
 constexpr char kCaptureDir[] = "/sdcard/pip/capture";
 VoiceHooks s_voice;                    // set once at start-up
 
@@ -236,6 +241,21 @@ bool set_place(const char *query, bool fahrenheit, char *result, size_t size)
     return true;
 }
 
+// Changes the temperature units alone, and fetches the weather in them when
+// Pip has a town. The indoor temperature uses them too.
+void set_units(bool fahrenheit)
+{
+    store_set_fahrenheit(fahrenheit);
+    bool town = false;
+    update([&](Status &s) {
+        s.fahrenheit = fahrenheit;
+        town = s.place[0] != '\0';
+    });
+    if (town) {
+        fetch_weather();
+    }
+}
+
 const char *sent_sentence(Sent sent)
 {
     switch (sent) {
@@ -371,8 +391,34 @@ void run_transcribe()
     update([](Status &s) { s.activity = Activity::Off; });
 }
 
+#ifdef PIP_COEX_TEST
+// One join and nothing else, for the test of joins with Bluetooth.
+void run_join_trial()
+{
+    update([](Status &s) { s.activity = Activity::Syncing; });
+    link_start();
+    uint32_t took = 0;
+    int reason = 0;
+    int slot = -1;
+    const bool joined = join_saved(took, reason, slot);
+    wifi_ap_record_t ap = {};
+    if (joined) {
+        esp_wifi_sta_get_ap_info(&ap);
+    }
+    ESP_LOGI(kTag, "COEXTEST %s after %u ms, reason %d, channel %d, %d dBm", joined ? "joined" : "FAILED",
+             static_cast<unsigned>(took), reason, static_cast<int>(ap.primary), static_cast<int>(ap.rssi));
+    link_disconnect();
+    link_stop();
+    update([](Status &s) { s.activity = Activity::Off; });
+}
+#endif
+
 void run_sync()
 {
+#ifdef PIP_COEX_TEST
+    run_join_trial();
+    return;
+#endif
     if (!store_has_wifi()) {
         update([](Status &s) { set_text(s.result, sizeof(s.result), "No Wi-Fi saved yet."); });
         return;
@@ -504,6 +550,7 @@ bool run_listen()
         snapshot.capture_bytes = capture.bytes;
         snapshot.capture_files = capture.files;
         snapshot.capture_error = capture.error;
+        snapshot.capture_failure = capture.failure;
         snapshot.pwn_seen = pwn_seen();
         Lock lock;
         snapshot.revision = s_listening.revision + 1;
@@ -517,12 +564,14 @@ bool run_listen()
         }
         const auto filter = static_cast<CaptureFilter>(raw);
         uint8_t target[6] = {};
-        if (filter == CaptureFilter::OneNetwork && !listen_capture_target(s_capture_index.load(), target)) {
+        if (filter == CaptureFilter::OneNetwork && !listen_capture_target(s_capture_key.load(), target)) {
             ESP_LOGW(kTag, "capture: that network is no longer in view");
+            capture_set_failure(CaptureFailure::Network);
             return;
         }
         capture_start(kCaptureDir, filter, filter == CaptureFilter::OneNetwork ? target : nullptr, pin);
     };
+    capture_set_failure(CaptureFailure::None);  // an earlier session's
     publish(true);
     while (!stopped) {
         const int64_t arrived = esp_timer_get_time();
@@ -557,6 +606,9 @@ bool run_listen()
             default:
                 break;  // Listen: a channel to stay on, or all of them again (read below)
             }
+        }
+        if (capture_ended()) {
+            capture_stop();  // frees its memory, so another can start
         }
         const int64_t now = esp_timer_get_time();
         listen_dwell_done(channel, static_cast<uint32_t>((now - arrived) / 1000));
@@ -658,9 +710,23 @@ const char *try_transcription(const Submission &entered, bool &saved, char *hint
     return problem;
 }
 
+// What Pip has saved, for the setup page's hints.
+SetupKnown setup_known()
+{
+    Lock lock;
+    SetupKnown known;
+    known.key = s_status.key_set;
+    known.wifi = s_status.wifi_saved;
+    known.place = s_status.place[0] != '\0';
+    known.fahrenheit = s_status.fahrenheit;
+    known.zone = s_status.zone_rule[0] != '\0';
+    return known;
+}
+
 // Tries what the setup page sent: joins the new network (or, with no name
-// entered, a saved one), saves it, sets the clock, then checks and saves the
-// transcription details. True when everything entered worked.
+// entered, a saved one) and saves it, takes the phone's time zone when Pip has
+// none, sets the clock, looks the town up and fetches its weather, then checks
+// and saves the transcription details. True when everything entered worked.
 bool try_submission(Submission &entered)
 {
     const bool new_wifi = entered.wifi.ssid[0] != '\0';
@@ -678,7 +744,7 @@ bool try_submission(Submission &entered)
                       new_wifi ? "Pip couldn't join that network: %s. Check the name and the password."
                                : "Pip couldn't join a saved network: %s.",
                       link_reason_text(reason));
-        portal_set_phase(SetupPhase::Failed, detail, nullptr);
+        portal_set_phase(SetupPhase::Failed, detail);
         update([&](Status &s) {
             std::snprintf(s.setup_line, sizeof(s.setup_line), "Couldn't join: %s. Check the details on the page.",
                           link_reason_text(reason));
@@ -688,8 +754,7 @@ bool try_submission(Submission &entered)
     }
     const esp_err_t saved = new_wifi ? store_add_wifi(entered.wifi, slot) : ESP_OK;
     if (saved != ESP_OK) {
-        portal_set_phase(SetupPhase::Failed, "Pip joined your Wi-Fi but couldn't save the details. Try again.",
-                         nullptr);
+        portal_set_phase(SetupPhase::Failed, "Pip joined your Wi-Fi but couldn't save the details. Try again.");
         update([](Status &s) {
             set_text(s.setup_line, sizeof(s.setup_line), "Joined, but saving failed. Try again on the page.");
         });
@@ -699,7 +764,25 @@ bool try_submission(Submission &entered)
     }
     ESP_LOGI(kTag, "setup: Wi-Fi connected in %u ms%s", static_cast<unsigned>(took),
              new_wifi ? "; details saved to encrypted nvs" : " (a saved network)");
+    if (!setup_known().zone && entered.zone_rule[0] != '\0') {
+        page_set_zone(entered.zone_name, entered.zone_rule, entered.twelve_hour);
+    }
     const bool synced = sync_clock();
+    // The town, and its weather. A name the search doesn't know leaves Wi-Fi
+    // saved: the page says so, and takes another try without the Wi-Fi details.
+    char place[80] = "";  // the place found, or what went wrong
+    bool place_ok = true;
+    if (entered.place[0] != '\0') {
+        update([](Status &s) { set_text(s.setup_line, sizeof(s.setup_line), "Online! Looking up the weather..."); });
+        place_ok = set_place(entered.place, entered.fahrenheit, place, sizeof(place));
+        ESP_LOGI(kTag, "setup: the weather's town %s", place_ok ? "was found" : "didn't work");
+    }
+    // A town that was found took the units with it.
+    const bool units_only = entered.units_changed && (entered.place[0] == '\0' || !place_ok);
+    if (units_only) {
+        set_units(entered.fahrenheit);
+        ESP_LOGI(kTag, "setup: units changed");
+    }
     bool voice_saved = false;
     char hint[12] = "";
     const char *voice_problem = try_transcription(entered, voice_saved, hint, sizeof(hint));
@@ -709,21 +792,10 @@ bool try_submission(Submission &entered)
         store_load_service(base, sizeof(base));
         service_label(base, label, sizeof(label));
     }
-    char detail[200];
-    if (voice_problem != nullptr) {
-        std::snprintf(detail, sizeof(detail), "%s %s",
-                      new_wifi ? "Wi-Fi connected and saved, but:" : "Wi-Fi is fine, but:", voice_problem);
-        portal_set_phase(SetupPhase::Failed, detail, nullptr);
-    } else {
-        std::snprintf(detail, sizeof(detail), "%s%s",
-                      !new_wifi ? "Pip joined your Wi-Fi."
-                      : synced  ? "Wi-Fi connected and saved, and Pip set its clock."
-                                : "Wi-Fi connected and saved. (Pip couldn't set its clock yet.)",
-                      voice_saved ? " Voice notes go to your transcription service now." : "");
-        portal_set_phase(SetupPhase::Connected, detail, hint);
-    }
+    const bool all_ok = place_ok && voice_problem == nullptr;
     update([&](Status &s) {
         show_networks(s);
+        s.setup = all_ok ? SetupState::Done : SetupState::Partly;
         if (voice_saved) {
             s.key_set = true;
             set_text(s.key_hint, sizeof(s.key_hint), hint);
@@ -731,16 +803,35 @@ bool try_submission(Submission &entered)
             s.voice_line[0] = '\0';
         }
         set_text(s.setup_line, sizeof(s.setup_line),
-                 voice_problem != nullptr ? "The transcription details didn't work. See the page."
-                                          : "Connected and saved! This hotspot closes in a minute.");
+                 !place_ok                  ? "Online, but the town didn't work. See the page."
+                 : voice_problem != nullptr ? "The transcription details didn't work. See the page."
+                                            : "Connected and saved! This hotspot closes in a minute.");
         set_text(s.result, sizeof(s.result),
                  voice_saved ? "Transcription set." : synced ? "Wi-Fi saved; clock synced." : "Wi-Fi saved.");
     });
-    return voice_problem == nullptr;
+    portal_set_known(setup_known());  // before the page can offer another try
+    char detail[260];
+    if (!all_ok) {
+        std::snprintf(detail, sizeof(detail), "%s %s%s%s",
+                      new_wifi ? "Wi-Fi connected and saved, but:" : "Wi-Fi is fine, but:", place_ok ? "" : place,
+                      !place_ok && voice_problem != nullptr ? " " : "", voice_problem != nullptr ? voice_problem : "");
+        portal_set_phase(SetupPhase::Failed, detail);
+    } else {
+        std::snprintf(detail, sizeof(detail), "%s%s%s%s%s%s",
+                      !new_wifi ? "Pip joined your Wi-Fi."
+                      : synced  ? "Wi-Fi connected and saved, and Pip set its clock."
+                                : "Wi-Fi connected and saved. (Pip couldn't set its clock yet.)",
+                      place[0] != '\0' ? " The weather is for " : "", place, place[0] != '\0' ? "." : "",
+                      !units_only ? "" : entered.fahrenheit ? " Temperatures are in °F now." : " Temperatures are in °C now.",
+                      voice_saved ? " Voice notes go to your transcription service now." : "");
+        portal_set_phase(SetupPhase::Connected, detail, voice_saved);
+    }
+    return all_ok;
 }
 
-// Runs the setup hotspot until it succeeds (plus a minute for the result
-// page), is stopped, or times out. Returns true when a shutdown stopped it.
+// Runs the setup hotspot until a try succeeds (plus a minute for the result
+// page, or for another try), it's stopped, or it times out. Returns true when a
+// shutdown stopped it.
 bool run_setup()
 {
     link_start();  // esp_random() draws on RF noise while the radio runs
@@ -759,17 +850,20 @@ bool run_setup()
     }
     char pin[8];
     new_pin(pin, sizeof(pin));
-    bool key_saved = false;
-    bool wifi_saved = false;
-    {
-        Lock lock;
-        key_saved = s_status.key_set;
-        wifi_saved = s_status.wifi_saved;
-    }
     link_hotspot(true, name, passphrase);
-    portal_open(pin, key_saved, wifi_saved);
+    if (!portal_open(pin, setup_known())) {
+        link_hotspot(false);
+        link_stop();
+        wipe(passphrase, sizeof(passphrase));
+        wipe(pin, sizeof(pin));
+        update([](Status &s) {
+            set_text(s.result, sizeof(s.result), "Pip is short on memory. Let it sleep, then try again.");
+        });
+        return false;
+    }
     update([&](Status &s) {
         s.activity = Activity::Setup;
+        s.setup = SetupState::Waiting;
         s.result[0] = '\0';
         set_text(s.hotspot, sizeof(s.hotspot), name);
         set_text(s.passphrase, sizeof(s.passphrase), passphrase);
@@ -780,18 +874,30 @@ bool run_setup()
     ESP_LOGI(kTag, "setup: hotspot up (WPA2; its name, passphrase and PIN are only on the screen); page at "
                    "http://192.168.4.1/");
 
-    const int64_t opened = esp_timer_get_time();
-    int64_t done_at = 0;
+    SetupWindow window;
+    window.open(esp_timer_get_time());
     bool shutdown = false;
-    const char *ended = "timed out";
+    const char *ended = "done";
     while (true) {
-        const int64_t now = esp_timer_get_time();
-        if (done_at == 0 && now - opened > kSetupWindowUs) {
-            update([](Status &s) { set_text(s.result, sizeof(s.result), "Wi-Fi setup timed out after 10 minutes."); });
-            break;
+        // Before the time is checked: one sent in the last second still counts.
+        Submission entered;
+        if (portal_take(entered)) {
+            const bool worked = try_submission(entered);
+            window.tried(esp_timer_get_time(), worked);
+            if (worked) {
+                // A voice note may be recorded while the hotspot lingers.
+                ESP_LOGI(kTag, "setup: done; largest free block of internal DMA RAM %u bytes",
+                         static_cast<unsigned>(
+                             heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)));
+            }
         }
-        if (done_at != 0 && now - done_at > kLingerUs) {
-            ended = "done";
+        wipe(&entered, sizeof(entered));
+        const SetupWindow::End end = window.check(esp_timer_get_time());
+        if (end == SetupWindow::End::TimedOut) {
+            ended = "timed out";
+            update([](Status &s) { set_text(s.result, sizeof(s.result), "Wi-Fi setup timed out after 10 minutes."); });
+        }
+        if (end != SetupWindow::End::None) {
             break;
         }
         Command command;
@@ -802,8 +908,8 @@ bool run_setup()
                 break;
             }
             if (command == Command::SetupStop) {
-                ended = done_at != 0 ? "done" : "stopped";
-                if (done_at == 0) {
+                if (!window.worked()) {
+                    ended = "stopped";
                     update([](Status &s) { set_text(s.result, sizeof(s.result), "Wi-Fi setup stopped."); });
                 }
                 break;
@@ -823,13 +929,6 @@ bool run_setup()
                 set_text(s.setup_line, sizeof(s.setup_line), "Too many wrong PINs. Use this new one.");
             });
         }
-        Submission entered;
-        if (portal_take(entered)) {
-            if (try_submission(entered)) {
-                done_at = esp_timer_get_time();
-            }
-            wipe(&entered, sizeof(entered));
-        }
     }
     portal_close();
     link_hotspot(false);
@@ -843,8 +942,10 @@ bool run_setup()
         wipe(s.pin, sizeof(s.pin));
         s.setup_line[0] = '\0';
     });
-    ESP_LOGI(kTag, "setup: hotspot off (%s)", ended);
-    if (done_at != 0 && !shutdown) {
+    ESP_LOGI(kTag, "setup: hotspot off (%s); internal RAM's lowest so far %u, net stack: %u bytes never used", ended,
+             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    if (window.worked() && !shutdown) {
         send(Command::Transcribe);  // notes may have waited for the service just set
     }
     return shutdown;
@@ -886,7 +987,16 @@ bool run_portal()
     link_address(address, sizeof(address));
     char pin[8];
     new_pin(pin, sizeof(pin));
-    editor_open(pin);
+    if (!editor_open(pin)) {
+        link_disconnect();
+        link_stop();
+        wipe(pin, sizeof(pin));
+        update([](Status &s) {
+            s.activity = Activity::Off;
+            set_text(s.portal_line, sizeof(s.portal_line), "Pip is short on memory. Let it sleep, then try again.");
+        });
+        return false;
+    }
     update([&](Status &s) {
         set_text(s.address, sizeof(s.address), address);
         set_text(s.pin, sizeof(s.pin), pin);
@@ -940,6 +1050,10 @@ bool run_portal()
                 s_place_pending = false;
             }
             xSemaphoreGive(s_place_done);
+        }
+        if (editor_locked()) {
+            ended = "Closed: too many wrong PINs.";
+            break;
         }
         if (editor_take_pin_reset()) {
             new_pin(pin, sizeof(pin));
@@ -1222,10 +1336,10 @@ void request_listen_stop()
     send(Command::ListenStop);
 }
 
-void request_capture_start(CaptureFilter filter, int notable_index)
+void request_capture_start(CaptureFilter filter, uint32_t network_key)
 {
     s_capture_filter = static_cast<int>(filter);
-    s_capture_index = notable_index;
+    s_capture_key = network_key;
     send(Command::CaptureStart);
 }
 
@@ -1261,17 +1375,24 @@ void set_page_hooks(const PageHooks &hooks)
     editor_set_hooks(hooks);
 }
 
-void shutdown(uint32_t timeout_ms)
+bool shutdown(uint32_t timeout_ms)
 {
     if (s_commands == nullptr) {
-        return;
+        return true;
     }
     s_abort = true;
     xQueueReset(s_commands);  // drop anything still waiting
     send(Command::Shutdown);
-    if (xSemaphoreTake(s_shutdown_done, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        ESP_LOGW(kTag, "Wi-Fi didn't stop within %u ms", static_cast<unsigned>(timeout_ms));
+    if (shutdown_done(timeout_ms)) {
+        return true;
     }
+    ESP_LOGW(kTag, "Wi-Fi didn't stop within %u ms", static_cast<unsigned>(timeout_ms));
+    return false;
+}
+
+bool shutdown_done(uint32_t timeout_ms)
+{
+    return xSemaphoreTake(s_shutdown_done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
 }
 
 bool take_weather(std::string &json, bool &fahrenheit)
@@ -1309,14 +1430,56 @@ bool page_set_place(const char *query, bool fahrenheit, char *label, size_t size
     return s_place_ok;
 }
 
+const char *page_set_name(const char *name)
+{
+    const std::string clean = state::clean_name(name);
+    if (clean.empty()) {
+        return "Type a name first.";
+    }
+    if (!state::can_draw_name(clean)) {
+        return "Pip can't draw some of those letters yet. Try another name.";
+    }
+    Lock lock;
+    if (clean != s_pet_name) {
+        s_pet_name = clean;  // the page shows it at once
+        s_new_name = clean;
+    }
+    return nullptr;
+}
+
+std::string pet_name()
+{
+    Lock lock;
+    return s_pet_name;
+}
+
+void set_pet_name(const std::string &name)
+{
+    Lock lock;
+    if (s_new_name.empty()) {  // a page's newer one is on its way to the caller
+        s_pet_name = name;
+    }
+}
+
+bool take_name(std::string &name)
+{
+    Lock lock;
+    if (s_new_name.empty()) {
+        return false;
+    }
+    name = std::move(s_new_name);
+    s_new_name.clear();
+    return true;
+}
+
 bool page_set_zone(const char *name, const char *rule, bool twelve_hour)
 {
     if (!check_zone(name, rule)) {
-        ESP_LOGW(kTag, "time zone from the phone page refused: not a name and rule Pip can use");
+        ESP_LOGW(kTag, "time zone from the page refused: not a name and rule Pip can use");
         return false;
     }
     if (store_save_zone(name, rule, twelve_hour) != ESP_OK) {
-        ESP_LOGW(kTag, "time zone from the phone page not saved");
+        ESP_LOGW(kTag, "time zone from the page not saved");
         return false;
     }
     update([&](Status &s) {
@@ -1324,7 +1487,7 @@ bool page_set_zone(const char *name, const char *rule, bool twelve_hour)
         set_text(s.zone_rule, sizeof(s.zone_rule), rule);
         s.twelve_hour = twelve_hour;
     });
-    ESP_LOGI(kTag, "time zone set from the phone page");
+    ESP_LOGI(kTag, "time zone set from the page");
     return true;
 }
 

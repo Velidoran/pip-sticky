@@ -201,4 +201,12 @@ int load_newest(const std::vector<std::string> &copies, Timer &timer, uint32_t &
     return best;
 }
 
+uint32_t newest_seq(const std::vector<std::string> &copies)
+{
+    Timer unused;
+    uint32_t seq = 0;
+    load_newest(copies, unused, seq);
+    return seq;
+}
+
 }  // namespace pip::focus

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "pip/pet/expression.h"
 #include "pip/state/pet_state.h"
@@ -58,6 +59,13 @@ public:
         state_.tune_day = day;
         changed_ = true;
     }
+    // A new name, cleaned with state::clean_name(). False when nothing was
+    // left of it, the screens can't draw it or it's the name Pip has.
+    bool rename(const std::string &name);
+    // The welcome's step (plan §3.17), kept so it can go on after a restart.
+    void set_welcome(state::WelcomeStep step);
+    // Pip has just been through its welcome: what it says first at home.
+    Reaction on_welcomed(int64_t now);
     const state::PetState &state() const { return state_; }
 
     // True if the durable state changed since the last call (the caller saves it).

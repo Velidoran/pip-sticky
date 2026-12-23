@@ -22,6 +22,7 @@ file(GLOB PIP_CORE_SOURCES
     ${FW_COMPONENTS}/pip_env/*.cpp
     ${FW_COMPONENTS}/pip_sudoku/*.cpp
     ${FW_COMPONENTS}/pip_backup/*.cpp
+    ${FW_COMPONENTS}/pip_storage/record_file.cpp
     ${FW_COMPONENTS}/pip_net/wire.cpp
     ${FW_COMPONENTS}/pip_net/survey.cpp
     ${FW_COMPONENTS}/pip_net/listen.cpp
@@ -79,6 +80,7 @@ target_include_directories(pip_core PUBLIC
     ${FW_COMPONENTS}/pip_env/include
     ${FW_COMPONENTS}/pip_sudoku/include
     ${FW_COMPONENTS}/pip_backup/include
+    ${FW_COMPONENTS}/pip_storage/include
     ${FW_COMPONENTS}/pip_voice/include
     ${FW_COMPONENTS}/pip_net/include
     ${FW_COMPONENTS}/pip_ui/include

@@ -222,6 +222,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", ""))
             except ValueError:
                 raise Refused(411, "invalid_request_error", "Send a Content-Length.")
+            if length < 0:  # read(-1) would read until the client stops
+                raise Refused(400, "invalid_request_error", "That Content-Length can't be right.")
             if length > MAX_BODY:
                 raise Refused(413, "invalid_request_error", "That note is too long for the bridge.")
             body = self.rfile.read(length)

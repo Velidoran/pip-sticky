@@ -24,6 +24,9 @@ constexpr size_t kMaxGreetings = 16;
 constexpr int32_t kConnectTimeoutMs = 3000;   // to reach a Pip that was heard
 constexpr uint64_t kGreetTimeoutUs = 8000000;  // the whole hello with one Pip
 
+constexpr uint64_t kGuestTimeoutUs = 10000000;  // a Pip that connects to say hello: longer than kGreetTimeoutUs
+constexpr uint64_t kGuestRetryUs = 2000000;
+
 // Pip's 128-bit UUIDs (service, profile, hello) are in pip/social/stage1.h,
 // which the advertisement's service data uses too.
 
@@ -69,6 +72,12 @@ uint16_t s_greet_end = 0;
 uint16_t s_hello_handle = 0;
 esp_timer_handle_t s_greet_timer = nullptr;
 
+// Devices connected through Pip's advertisement. Pip doesn't advertise while
+// one is, so none may stay (review finding 14, 2026-12-22).
+uint16_t s_guests[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+int s_guest_count = 0;  // under s_lock
+esp_timer_handle_t s_guest_timer = nullptr;
+
 // Hellos received, waiting for main.
 Greeting s_greetings[kMaxGreetings];
 uint32_t s_greeting_count = 0;
@@ -79,6 +88,52 @@ void rebuild_profile()
 }
 
 void start_advertising();
+
+void guest_arrived(uint16_t connection)
+{
+    portENTER_CRITICAL(&s_lock);
+    if (s_guest_count < CONFIG_BT_NIMBLE_MAX_CONNECTIONS) {
+        s_guests[s_guest_count++] = connection;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (!esp_timer_is_active(s_guest_timer)) {
+        esp_timer_start_once(s_guest_timer, kGuestTimeoutUs);
+    }
+}
+
+void guest_left(uint16_t connection)
+{
+    portENTER_CRITICAL(&s_lock);
+    for (int i = 0; i < s_guest_count; ++i) {
+        if (s_guests[i] == connection) {
+            s_guests[i] = s_guests[--s_guest_count];
+            break;
+        }
+    }
+    const bool none = s_guest_count == 0;
+    portEXIT_CRITICAL(&s_lock);
+    if (none) {
+        esp_timer_stop(s_guest_timer);
+    }
+}
+
+// Time's up for whoever is connected; their DISCONNECT events start the
+// advertising again.
+void guest_timer_fired(void *)
+{
+    uint16_t guests[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    portENTER_CRITICAL(&s_lock);
+    const int count = s_guest_count;
+    std::memcpy(guests, s_guests, sizeof(guests));
+    portEXIT_CRITICAL(&s_lock);
+    for (int i = 0; i < count; ++i) {
+        ble_gap_terminate(guests[i], BLE_ERR_REM_USER_CONN_TERM);
+    }
+    if (count > 0) {
+        ESP_LOGW(kTag, "hello: %d connection(s) stayed too long; closing", count);
+        esp_timer_start_once(s_guest_timer, kGuestRetryUs);  // in case one couldn't be closed
+    }
+}
 
 int on_gap_event(ble_gap_event *event, void *)
 {
@@ -119,11 +174,15 @@ int on_gap_event(ble_gap_event *event, void *)
         break;
     }
     case BLE_GAP_EVENT_CONNECT:
-        if (event->connect.status != 0 && s_want_advertising) {
+        if (event->connect.status == 0) {
+            guest_arrived(event->connect.conn_handle);
+        } else if (s_want_advertising) {
             start_advertising();
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
+        guest_left(event->disconnect.conn.conn_handle);
+        [[fallthrough]];
     case BLE_GAP_EVENT_ADV_COMPLETE:
         if (s_want_advertising) {
             start_advertising();
@@ -304,10 +363,10 @@ void greet_timer_fired(void *)
 void start_advertising()
 {
     // NimBLE won't change the advertisement data while advertising is live, so
-    // stop first. This matters when the identity or mood changes mid-session
-    // (set_identity / set_profile): without the stop, the old payload keeps
-    // going out. ble_gap_adv_stop() doesn't fire the GAP callback, so there's
-    // no re-entry here.
+    // stop first. This matters when the mood changes mid-session
+    // (set_profile): without the stop, the old payload keeps going out.
+    // ble_gap_adv_stop() doesn't fire the GAP callback, so there's no re-entry
+    // here.
     if (ble_gap_adv_active()) {
         ble_gap_adv_stop();
     }
@@ -337,7 +396,7 @@ void on_sync()
 {
     ble_addr_t address;
     if (ble_hs_id_gen_rnd(0, &address) == 0 && ble_hs_id_set_rnd(address.val) == 0) {
-        s_own_addr_type = BLE_OWN_ADDR_RANDOM;  // random static: a new MAC each boot
+        s_own_addr_type = BLE_OWN_ADDR_RANDOM;  // random static: a new MAC each start
     } else {
         ble_hs_id_infer_auto(0, &s_own_addr_type);
     }
@@ -359,9 +418,6 @@ void host_task(void *)
 
 bool start(const Config &config)
 {
-    if (s_ready) {
-        return true;
-    }
     s_identity.version = kStage1Version;
     s_identity.pip_id = config.pip_id;
     s_identity.appearance_seed = config.appearance_seed;
@@ -373,6 +429,9 @@ bool start(const Config &config)
         s_name[sizeof(s_name) - 1] = '\0';
     }
     rebuild_profile();
+    if (s_ready) {
+        return true;  // it was up already; the identity is the one just given
+    }
 
     if (nimble_port_init() != ESP_OK) {
         ESP_LOGE(kTag, "NimBLE did not init");
@@ -420,6 +479,14 @@ bool start(const Config &config)
         .skip_unhandled_events = true,
     };
     esp_timer_create(&greet_args, &s_greet_timer);
+    const esp_timer_create_args_t guest_args = {
+        .callback = guest_timer_fired,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "pip_guest",
+        .skip_unhandled_events = true,
+    };
+    esp_timer_create(&guest_args, &s_guest_timer);
 
     s_synced = xSemaphoreCreateBinary();
     nimble_port_freertos_init(host_task);
@@ -429,6 +496,35 @@ bool start(const Config &config)
     }
     s_ready = true;
     return true;
+}
+
+void stop()
+{
+    if (!s_ready) {
+        return;
+    }
+    s_greeting = false;  // a hello under way ends with its connection
+    set_discoverable(false, s_identity.mood, 0);
+    stop_scan();
+    esp_timer_stop(s_greet_timer);
+    s_ready = false;
+    if (nimble_port_stop() != 0) {  // ends the host task, closing any connection
+        ESP_LOGW(kTag, "NimBLE did not stop");
+        s_ready = true;
+        return;
+    }
+    nimble_port_deinit();
+    esp_timer_stop(s_guest_timer);
+    esp_timer_delete(s_scan_timer);
+    esp_timer_delete(s_greet_timer);
+    esp_timer_delete(s_guest_timer);
+    s_scan_timer = nullptr;
+    s_greet_timer = nullptr;
+    s_guest_timer = nullptr;
+    s_guest_count = 0;
+    vSemaphoreDelete(s_synced);
+    s_synced = nullptr;
+    s_greet_conn = BLE_HS_CONN_HANDLE_NONE;
 }
 
 bool ready()
@@ -465,17 +561,6 @@ void set_discoverable(bool on, uint8_t mood, uint8_t flags)
 bool discoverable()
 {
     return s_want_advertising;
-}
-
-void set_identity(uint64_t pip_id, uint16_t appearance_seed)
-{
-    s_identity.pip_id = pip_id;
-    s_identity.appearance_seed = appearance_seed;
-    s_self_id = pip_id;
-    rebuild_profile();
-    if (s_ready && s_want_advertising && ble_gap_adv_active()) {
-        start_advertising();
-    }
 }
 
 void start_scan(uint32_t window_ms)

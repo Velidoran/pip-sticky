@@ -118,8 +118,9 @@ std::string next_picture(const std::vector<std::string> &names, const std::strin
 }
 
 // {"v":2,"seq":N,"portrait":true,"turned":false,"sleep":"both","picture":"Beach.p2b","change":"hour",
-//  "outfits":true}
-// ("change" and "outfits" came later in version 2: without them, Never and on.)
+//  "outfits":true,"sound":true,"sleep_after":3}
+// ("change", "outfits", "sound" and "sleep_after" came later in version 2:
+// without them, Never, on, on and 3 minutes.)
 std::string to_json(const ScreenPrefs &prefs)
 {
     cJSON *root = cJSON_CreateObject();
@@ -131,6 +132,8 @@ std::string to_json(const ScreenPrefs &prefs)
     cJSON_AddStringToObject(root, "picture", prefs.picture.c_str());
     cJSON_AddStringToObject(root, "change", picture_change_name(prefs.change));
     cJSON_AddBoolToObject(root, "outfits", prefs.outfits);
+    cJSON_AddBoolToObject(root, "sound", prefs.sound);
+    cJSON_AddNumberToObject(root, "sleep_after", prefs.sleep_minutes);
     char *text = cJSON_PrintUnformatted(root);
     std::string json = text != nullptr ? text : std::string();
     cJSON_free(text);
@@ -157,6 +160,8 @@ bool from_json(const std::string &json, ScreenPrefs &out)
     const cJSON *picture = cJSON_GetObjectItemCaseSensitive(root, "picture");
     const cJSON *change = cJSON_GetObjectItemCaseSensitive(root, "change");
     const cJSON *outfits = cJSON_GetObjectItemCaseSensitive(root, "outfits");
+    const cJSON *sound = cJSON_GetObjectItemCaseSensitive(root, "sound");
+    const cJSON *sleep_after = cJSON_GetObjectItemCaseSensitive(root, "sleep_after");
     const bool v1 = cJSON_IsNumber(version) && version->valuedouble == 1;
     const bool v2 = cJSON_IsNumber(version) && version->valuedouble == 2;
     SleepShow show = SleepShow::Pip;
@@ -180,6 +185,13 @@ bool from_json(const std::string &json, ScreenPrefs &out)
         out.picture = v2 ? picture->valuestring : "";
         out.change = changes;
         out.outfits = !cJSON_IsFalse(outfits);  // on unless turned off
+        out.sound = !cJSON_IsFalse(sound);
+        out.sleep_minutes = kDefaultSleepMinutes;  // for anything but one of the choices
+        for (const int minutes : kSleepMinutes) {
+            if (cJSON_IsNumber(sleep_after) && sleep_after->valuedouble == minutes) {
+                out.sleep_minutes = minutes;
+            }
+        }
     }
     cJSON_Delete(root);
     return ok;

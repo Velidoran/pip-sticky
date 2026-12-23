@@ -65,5 +65,8 @@ private:
 
 // Loads the valid copy with the highest seq. Returns its index or -1.
 int load_newest(const std::vector<std::string> &copies, Timer &timer, uint32_t &seq);
+// That copy's seq alone, 0 with none: for a boot without a clock, which can't
+// use a saved session but must number its saves after it.
+uint32_t newest_seq(const std::vector<std::string> &copies);
 
 }  // namespace pip::focus

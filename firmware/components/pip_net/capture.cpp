@@ -32,7 +32,8 @@ namespace {
 
 constexpr char kTag[] = "capture";
 constexpr size_t kRingBytes = 512 * 1024;      // PSRAM; F2 never filled 1% of it
-constexpr size_t kChunk = 32 * 1024;           // internal DMA RAM: sector-aligned writes
+constexpr size_t kChunk = 32 * 1024;           // internal DMA RAM: sector-aligned writes,
+constexpr size_t kLeastChunk = 4 * 1024;       // or half, a quarter or an eighth when RAM is short
 constexpr int64_t kSyncEveryUs = 2 * 1000000LL;
 constexpr uint64_t kFileBytes = 4 * 1024 * 1024;  // rotate past this
 constexpr int kMaxFiles = 16;                     // at most this many files a session: ~64 MB
@@ -57,7 +58,8 @@ uint8_t s_target[6] = {};
 uint8_t s_channel = 0;  // the pinned channel for the status (0 while hopping)
 
 RingbufHandle_t s_ring = nullptr;
-uint8_t *s_stage = nullptr;  // 32 KB, internal DMA RAM
+uint8_t *s_stage = nullptr;  // s_chunk bytes of internal DMA RAM
+size_t s_chunk = 0;
 size_t s_fill = 0;
 TaskHandle_t s_writer = nullptr;
 SemaphoreHandle_t s_done = nullptr;
@@ -75,16 +77,23 @@ std::atomic<uint32_t> s_dropped{0};
 std::atomic<uint64_t> s_bytes{0};
 std::atomic<uint16_t> s_files{0};
 std::atomic<bool> s_error{false};
+std::atomic<CaptureFailure> s_failure{CaptureFailure::None};
 
-// --- the staging buffer, written out in whole 32 KB chunks ----------------------
+// --- the staging buffer, written out in whole chunks (32 KB) ----------------------
+
+// A failed write (the card is full, or gone) ends the capture: what's still
+// waiting is dropped, and the listen job stops it.
+void card_failed()
+{
+    s_error = true;
+    s_failure = CaptureFailure::Card;
+    s_active = false;
+}
 
 void flush_stage()
 {
-    if (s_fill == 0 || s_file == nullptr) {
-        return;
-    }
-    if (std::fwrite(s_stage, 1, s_fill, s_file) != s_fill) {
-        s_error = true;
+    if (s_fill > 0 && s_file != nullptr && !s_error.load() && std::fwrite(s_stage, 1, s_fill, s_file) != s_fill) {
+        card_failed();
     }
     s_fill = 0;
 }
@@ -93,12 +102,12 @@ void stage(const void *data, size_t length)
 {
     const auto *bytes = static_cast<const uint8_t *>(data);
     while (length > 0) {
-        const size_t take = std::min(length, kChunk - s_fill);
+        const size_t take = std::min(length, s_chunk - s_fill);
         std::memcpy(s_stage + s_fill, bytes, take);
         s_fill += take;
         bytes += take;
         length -= take;
-        if (s_fill == kChunk) {
+        if (s_fill == s_chunk) {
             flush_stage();
         }
     }
@@ -121,7 +130,7 @@ bool open_file()
     s_file = std::fopen(path, "wb");
     if (s_file == nullptr) {
         ESP_LOGE(kTag, "couldn't open a capture file");
-        s_error = true;
+        card_failed();
         return false;
     }
     std::setvbuf(s_file, nullptr, _IONBF, 0);  // we buffer in the 32 KB stage ourselves
@@ -157,7 +166,8 @@ bool ready_for(size_t more)
     }
     close_file();
     if (s_seq + 1 >= kMaxFiles) {
-        s_active = false;  // the callback stops queueing; the session is full
+        s_failure = CaptureFailure::Full;
+        s_active = false;  // the callback stops queueing, and the listen job stops the capture
         return false;
     }
     ++s_seq;
@@ -168,7 +178,7 @@ void write_record(const Meta &meta, const uint8_t *frame)
 {
     const int64_t wall_us = s_offset_s.load() * 1000000 + meta.time_us;
     const size_t payload = kRadiotapBytes + meta.length;
-    if (!ready_for(kPcapRecordHeaderBytes + payload)) {
+    if (s_error.load() || !ready_for(kPcapRecordHeaderBytes + payload)) {
         return;
     }
     uint8_t record[kPcapRecordHeaderBytes];
@@ -244,12 +254,30 @@ bool capture_start(const char *dir, CaptureFilter filter, const uint8_t target[6
     s_close = false;
     s_fill = 0;
 
-    s_stage = static_cast<uint8_t *>(heap_caps_malloc(kChunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    // Internal RAM can be short of one large block (Bluetooth, the setup
+    // hotspot): a smaller buffer only means more, shorter writes.
+    for (s_chunk = kChunk; s_chunk >= kLeastChunk; s_chunk /= 2) {
+        s_stage = static_cast<uint8_t *>(heap_caps_malloc(s_chunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (s_stage != nullptr) {
+            break;
+        }
+    }
     s_ring = xRingbufferCreateWithCaps(kRingBytes, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
     if (s_done == nullptr) {
         s_done = xSemaphoreCreateBinary();
     }
-    if (s_stage == nullptr || s_ring == nullptr || s_done == nullptr || !open_file()) {
+    s_failure = CaptureFailure::None;
+    if (s_stage == nullptr || s_ring == nullptr || s_done == nullptr) {
+        s_failure = CaptureFailure::Memory;
+    } else if (!open_file()) {
+        s_failure = CaptureFailure::Card;
+    } else if (xTaskCreate(writer_task, "cap_writer", 4096, nullptr, 5, &s_writer) != pdPASS) {
+        s_failure = CaptureFailure::Memory;
+    }
+    if (s_failure.load() != CaptureFailure::None) {
+        ESP_LOGE(kTag, "capture didn't start: %s; largest free block %u bytes",
+                 s_failure.load() == CaptureFailure::Card ? "the card" : "memory",
+                 static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)));
         close_file();
         if (s_ring != nullptr) {
             vRingbufferDeleteWithCaps(s_ring);
@@ -257,15 +285,11 @@ bool capture_start(const char *dir, CaptureFilter filter, const uint8_t target[6
         }
         heap_caps_free(s_stage);
         s_stage = nullptr;
+        s_error = false;  // it never ran; s_failure says why
         return false;
     }
-    if (xTaskCreate(writer_task, "cap_writer", 4096, nullptr, 5, &s_writer) != pdPASS) {
-        close_file();
-        vRingbufferDeleteWithCaps(s_ring);
-        s_ring = nullptr;
-        heap_caps_free(s_stage);
-        s_stage = nullptr;
-        return false;
+    if (s_chunk != kChunk) {
+        ESP_LOGW(kTag, "capture: short on internal RAM; writing in %u KB pieces", static_cast<unsigned>(s_chunk / 1024));
     }
     s_active = true;
     ESP_LOGI(kTag, "capture started: filter %d", static_cast<int>(filter));
@@ -309,6 +333,11 @@ bool capturing()
     return s_ring != nullptr;
 }
 
+bool capture_ended()
+{
+    return s_ring != nullptr && !s_active.load();
+}
+
 void capture_status(CaptureStatus &out)
 {
     out.active = s_active.load();
@@ -319,6 +348,12 @@ void capture_status(CaptureStatus &out)
     out.bytes = s_bytes.load();
     out.files = s_files.load();
     out.error = s_error.load();
+    out.failure = s_failure.load();
+}
+
+void capture_set_failure(CaptureFailure failure)
+{
+    s_failure = failure;
 }
 
 void capture_stop()
@@ -331,7 +366,11 @@ void capture_stop()
         vTaskDelay(1);
     }
     s_close = true;
-    xSemaphoreTake(s_done, pdMS_TO_TICKS(5000));
+    // The writer may be waiting for a slow card, and it still uses the buffers:
+    // they're freed only once it's done (review finding 18, 2026-12-22).
+    while (xSemaphoreTake(s_done, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        ESP_LOGW(kTag, "capture: still waiting for the card");
+    }
     vRingbufferDeleteWithCaps(s_ring);
     s_ring = nullptr;
     heap_caps_free(s_stage);

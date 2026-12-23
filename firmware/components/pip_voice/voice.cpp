@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include "cJSON.h"
 #include "pip/voice/extract.h"
 
@@ -156,6 +159,74 @@ bool from_json(const std::string &json, Transcript &out)
     }
     cJSON_Delete(root);
     return ok;
+}
+
+namespace {
+
+constexpr size_t kMaxTranscriptFile = 64 * 1024;  // kMaxTextBytes with every byte escaped fits
+
+// v123.json's other copies.
+std::string beside(const std::string &path, const char *extension)
+{
+    return path.substr(0, path.rfind('.')) + extension;
+}
+
+bool load_one(const std::string &path, Transcript &out)
+{
+    FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    std::string json;
+    char piece[1024];
+    size_t n = 0;
+    while (json.size() < kMaxTranscriptFile && (n = std::fread(piece, 1, sizeof(piece), file)) > 0) {
+        json.append(piece, n);
+    }
+    std::fclose(file);
+    return from_json(json, out);
+}
+
+}  // namespace
+
+bool save_transcript(const std::string &path, const Transcript &transcript)
+{
+    const std::string temporary = beside(path, ".tmp");
+    const std::string backup = beside(path, ".bak");
+    const std::string json = to_json(transcript);
+    FILE *file = std::fopen(temporary.c_str(), "wb");
+    if (file == nullptr) {
+        return false;
+    }
+    bool ok = std::fwrite(json.data(), 1, json.size(), file) == json.size();
+    ok = std::fflush(file) == 0 && fsync(fileno(file)) == 0 && ok;
+    ok = std::fclose(file) == 0 && ok;
+    struct stat info = {};
+    if (ok && stat(path.c_str(), &info) == 0) {
+        unlink(backup.c_str());  // an old one: `path` is still there
+        ok = std::rename(path.c_str(), backup.c_str()) == 0;
+    }
+    if (!ok) {
+        unlink(temporary.c_str());
+        return false;
+    }
+    if (std::rename(temporary.c_str(), path.c_str()) != 0) {
+        return false;  // load_transcript() finds the new copy where it is
+    }
+    unlink(backup.c_str());
+    return true;
+}
+
+bool load_transcript(const std::string &path, Transcript &out)
+{
+    return load_one(path, out) || load_one(beside(path, ".tmp"), out) || load_one(beside(path, ".bak"), out);
+}
+
+void delete_transcript(const std::string &path)
+{
+    for (const std::string &copy : {path, beside(path, ".tmp"), beside(path, ".bak")}) {
+        unlink(copy.c_str());
+    }
 }
 
 namespace {

@@ -2,6 +2,95 @@
 #include "app.h"
 
 namespace app {
+#if defined(PIP_COEX_TEST) && PIP_COEX_TEST == 2
+}  // namespace app
+namespace pip::net {
+void coex_bins(uint32_t out[4], int &noise);
+}
+namespace app {
+// Is it Pip that goes deaf, or the network that goes quiet? Listens on channel
+// 11 and counts beacons every 5 s, near (the router beside it) and far, with a
+// 7 s recording every 150 s.
+void coex_test_tick(const pip::net::Status &)
+{
+    static bool asked = false;
+    static uint32_t next = 0;
+    static uint32_t record_at = 75000;
+    static uint32_t started = 0;
+    const uint32_t now = now_ms();
+    if (!asked && now > 12000) {
+        asked = true;
+        next = now + 5000;
+        pip::net::request_listen(11);
+        return;
+    }
+    if (!asked) {
+        return;
+    }
+    if (pip::voice::recorder_running() && now - started >= 7000) {
+        pip::voice::recorder_stop();
+        unlink("/sdcard/pip/voice/jointest.tmp");
+        ESP_LOGI(kTag, "COEXTEST recording ended");
+    } else if (static_cast<int32_t>(now - record_at) >= 0) {
+        record_at = now + 150000;
+        started = now;
+        ESP_LOGI(kTag, "COEXTEST recording: %d",
+                 ensure_card() && pip::voice::recorder_start("/sdcard/pip/voice/jointest.tmp") ? 1 : 0);
+    }
+    if (static_cast<int32_t>(now - next) >= 0) {
+        next += 5000;
+        uint32_t bins[4];
+        int noise = 0;
+        pip::net::coex_bins(bins, noise);
+        ESP_LOGI(kTag, "COEXTEST bins %u %u %u %u noise %d", static_cast<unsigned>(bins[0]),
+                 static_cast<unsigned>(bins[1]), static_cast<unsigned>(bins[2]), static_cast<unsigned>(bins[3]), noise);
+    }
+}
+#elif defined(PIP_COEX_TEST)
+// Wi-Fi joins with and without Bluetooth (docs/PHASE5_LOG.md, 2026-12-22).
+// Each trial sets Bluetooth for its turn, lets it settle with Wi-Fi off, then
+// asks for one join; service.cpp logs how that went. The turns are in every
+// order equally often, so a bad minute on the network can't favour one.
+constexpr uint32_t kCoexGapMs = 6000;
+constexpr const char *kCoexTurns[] = {"off", "visible", "quiet"};
+constexpr uint8_t kCoexOrders[6][3] = {{0, 1, 2}, {2, 0, 1}, {1, 2, 0}, {1, 0, 2}, {0, 2, 1}, {2, 1, 0}};
+struct CoexTest {
+    int trial = 0;
+    bool ready = false;        // Bluetooth is set for the next trial
+    uint32_t join_at = 12000;  // the first waits for boot's own jobs
+};
+CoexTest s_coex;
+
+void coex_test_tick(const pip::net::Status &status)
+{
+    const uint32_t now = now_ms();
+    if (status.activity != pip::net::Activity::Off) {
+        s_coex.join_at = now + kCoexGapMs;
+        return;
+    }
+    const int turn = kCoexOrders[(s_coex.trial / 3) % 6][s_coex.trial % 3];
+    if (!s_coex.ready) {
+        if (turn == 0 && s_social_started) {
+            pip::social::ble::stop();
+            s_social_started = pip::social::ble::ready();
+        } else if (turn != 0 && ensure_social()) {
+            set_visible(turn == 1);
+        }
+        s_coex.ready = true;
+        s_coex.join_at = std::max(s_coex.join_at, now + kCoexGapMs);
+        return;
+    }
+    if (static_cast<int32_t>(now - s_coex.join_at) < 0) {
+        return;
+    }
+    ++s_coex.trial;
+    s_coex.ready = false;
+    ESP_LOGI(kTag, "COEXTEST trial %d: Bluetooth %s (up %d, advertising %d)", s_coex.trial, kCoexTurns[turn],
+             pip::social::ble::ready() ? 1 : 0, pip::social::ble::discoverable() ? 1 : 0);
+    pip::net::request_sync();
+    s_coex.join_at = now + kCoexGapMs;
+}
+#endif
 #ifdef PIP_HOP_TEST
 // Hopping detection test build (F3's last open question, plan §4.2): runs
 // listen sessions back to back, hopping channels 1-11 as the Listen view

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -18,17 +19,9 @@ using gfx::Gray;
 using gfx::Rect;
 namespace fonts = gfx::fonts;
 
-struct ToolTile {
-    const char *name;
-    bool available;
-};
-
-constexpr ToolTile kTools[] = {
-    {"Notes", false},  {"Reader", false},  {"Images", false},       {"Environment", true},
-    {"Focus", true},   {"Journal", true},  {"Sudoku", false},       {"Life counter", false},
-    {"Wi-Fi", true},   {"Nearby", true},
-};
-static_assert(sizeof(kTools) / sizeof(kTools[0]) == kToolCount, "one tile per tool");
+constexpr const char *kToolNames[] = {"Notes",   "Reader", "Images",       "Environment", "Focus",
+                                      "Journal", "Sudoku", "Life counter", "Wi-Fi",       "Nearby"};
+static_assert(sizeof(kToolNames) / sizeof(kToolNames[0]) == kToolCount, "one tile per tool");
 
 constexpr int kButtonTop = 298;
 constexpr int kButtonHeight = 64;
@@ -42,8 +35,7 @@ void add_button(Canvas &canvas, HitList &targets, int id, const Rect &box, const
 
 }  // namespace
 
-void draw_tools_grid(Canvas &canvas, HitList &targets, bool notes_ready, bool sudoku_ready, bool life_ready,
-                     bool reader_ready, bool images_ready)
+void draw_tools_grid(Canvas &canvas, HitList &targets, const ToolStatus &status)
 {
     // Four across and three down in landscape (the last row has two).
     // Portrait (plan §3.16) has two wide columns of five, so "Environment"
@@ -59,17 +51,15 @@ void draw_tools_grid(Canvas &canvas, HitList &targets, bool notes_ready, bool su
     for (int i = 0; i < kToolCount; ++i) {
         const Rect tile = {kMargin + (i % columns) * (tile_w + gap), area.y + 20 + (i / columns) * (tile_h + gap),
                            tile_w, tile_h};
-        const ToolTile &tool = kTools[i];
-        if (tool.available || (i == kToolNotes && notes_ready) || (i == kToolSudoku && sudoku_ready) ||
-            (i == kToolLife && life_ready) || (i == kToolReader && reader_ready) || (i == kToolImages && images_ready)) {
-            canvas.stroke_round_rect(tile, 18, 4, Gray::Black);
-            draw_text_centered(canvas, tile, tile.y + tile_h / 2 - 2, tool.name, fonts::ui_sans_bold_22, Gray::Black);
-            draw_text_centered(canvas, tile, tile.y + tile_h / 2 + 28, "Ready", fonts::ui_sans_20, Gray::Black);
+        const bool ready = status.ready[i];
+        const char *line = !ready ? "Coming soon" : status.line[i][0] != '\0' ? status.line[i] : "Ready";
+        canvas.stroke_round_rect(tile, 18, ready ? 4 : 2, Gray::Black);
+        draw_text_centered(canvas, tile, tile.y + tile_h / 2 - 2, kToolNames[i],
+                           ready ? fonts::ui_sans_bold_22 : fonts::ui_sans_20, Gray::Black);
+        draw_text_centered(canvas, tile, tile.y + tile_h / 2 + 28,
+                           fit_text(line, fonts::ui_sans_20, tile_w - 16).c_str(), fonts::ui_sans_20, Gray::Black);
+        if (ready) {
             targets.add(kTargetToolBase + i, tile);
-        } else {
-            canvas.stroke_round_rect(tile, 18, 2, Gray::Black);
-            draw_text_centered(canvas, tile, tile.y + tile_h / 2 - 2, tool.name, fonts::ui_sans_20, Gray::Black);
-            draw_text_centered(canvas, tile, tile.y + tile_h / 2 + 28, "Coming soon", fonts::ui_sans_20, Gray::Black);
         }
     }
 }
@@ -151,9 +141,24 @@ void draw_message_screen(Canvas &canvas, Expression face, const char *title, con
     canvas.draw_wrapped(kRight, 212, canvas.width() - kRight - 24, 5, body, fonts::ui_sans_26, Gray::Black);
 }
 
+void draw_memory_screen(Canvas &canvas)
+{
+    draw_message_screen(canvas, Expression::Curious, "I can't remember!",
+                        "My memory is still here, but it won't open. Press OK and I'll try again.\n\n"
+                        "To start over, hold Up and Down for 5 seconds. That erases all I know, for good.");
+}
+
+namespace {
+void draw_glance_sleep(Canvas &canvas, const SleepView &view);
+}  // namespace
+
 void draw_sleep_screen(Canvas &canvas, const SleepView &view)
 {
     canvas.clear(Gray::White);
+    if (view.glance != nullptr && glance_shown(*view.glance) && !view.counting && !view.needs_charge) {
+        draw_glance_sleep(canvas, view);
+        return;
+    }
     const bool portrait = is_portrait(canvas);
     // Portrait (plan §3.16): Pip snoozes above, the words below its quilt.
     const int left = portrait ? 32 : kRight;
@@ -222,13 +227,215 @@ constexpr int kShrink = 3;
 constexpr int kMiniPipW = kArtW / kShrink;
 constexpr int kMiniPipH = kArtH / kShrink;
 
-void draw_mini_snoozing_pip(Canvas &canvas, int x, int y, Outfit outfit)
+void draw_mini_snoozing_pip(Canvas &canvas, int x, int y, Outfit outfit, int shrink = kShrink)
 {
     std::vector<uint8_t> art_bytes(static_cast<size_t>(kArtW) * kArtH / 4);
     Canvas art(kArtW, kArtH, art_bytes.data());
     art.clear(Gray::White);
     draw_snoozing_pip(art, kArtW / 2, 226, outfit);
-    gfx::draw_shrunk(canvas, art, {0, 0, kArtW, kArtH}, kShrink, x, y);
+    gfx::draw_shrunk(canvas, art, {0, 0, kArtW, kArtH}, shrink, x, y);
+}
+
+constexpr int kGlanceShrink = 2;  // beside a pinned list: half size
+constexpr int kGlancePipW = kArtW / kGlanceShrink;
+constexpr int kGlancePipH = kArtH / kGlanceShrink;
+constexpr int kPinRowH = 42;
+
+// "Asleep since 9:14 pm · Battery 82%", whichever are known.
+std::string asleep_line(const SleepView &view)
+{
+    std::string line;
+    if (view.since[0] != '\0') {
+        line = std::string("Asleep since ") + view.since;
+    }
+    if (view.battery_percent >= 0) {
+        line += (line.empty() ? "Battery " : " · Battery ") + std::to_string(view.battery_percent) + "%";
+    }
+    return line;
+}
+
+// The forecast for draw_wrapped(): one line when it fits `width`, else the
+// temperatures on a second, whole.
+std::string forecast_lines(const char *forecast, const gfx::Font &font, int width)
+{
+    std::string text = forecast;
+    const size_t comma = text.rfind(", ");
+    if (comma != std::string::npos && gfx::text_width(font, forecast) > width) {
+        text.replace(comma, 2, "\n");
+    }
+    return text;
+}
+
+// asleep_line() ending at the baseline `foot`: one line when it fits, else
+// two. Returns the top of the text.
+int draw_asleep(Canvas &canvas, const SleepView &view, int x, int foot, int width)
+{
+    const auto &font = fonts::ui_sans_20;
+    const std::string line = asleep_line(view);
+    if (gfx::text_width(font, line.c_str()) <= width || view.since[0] == '\0' || view.battery_percent < 0) {
+        canvas.draw_text(x, foot, fit_text(line, font, width).c_str(), font, Gray::Black);
+        return foot - font.ascent;
+    }
+    SleepView since = view;
+    since.battery_percent = -1;
+    SleepView battery = view;
+    battery.since = "";
+    canvas.draw_text(x, foot - font.line_height, fit_text(asleep_line(since), font, width).c_str(), font, Gray::Black);
+    canvas.draw_text(x, foot, asleep_line(battery).c_str(), font, Gray::Black);
+    return foot - font.line_height - font.ascent;
+}
+
+// The pinned list's open items (or the note's text) from `top` down to
+// `bottom`, under its title.
+void draw_pin(Canvas &canvas, const Glance &glance, int x, int right, int top, int bottom)
+{
+    canvas.draw_text(x, top + fonts::ui_sans_bold_40.ascent,
+                     fit_text(glance.title, fonts::ui_sans_bold_40, right - x).c_str(), fonts::ui_sans_bold_40,
+                     Gray::Black);
+    int y = top + fonts::ui_sans_bold_40.line_height + 8;
+    const auto baseline = [&] { return y + fonts::ui_sans_26.ascent; };
+    if (glance.pin == static_cast<uint8_t>(GlancePin::Note)) {
+        const int lines = std::max(1, (bottom - y) / fonts::ui_sans_26.line_height);
+        canvas.draw_wrapped(x, baseline(), right - x, lines, glance.text[0] != '\0' ? glance.text : "This note is empty.",
+                            fonts::ui_sans_26, Gray::Black);
+        return;
+    }
+    if (glance.open == 0) {
+        canvas.draw_text(x, baseline(), glance.total == 0 ? "Nothing on it yet." : "All done!", fonts::ui_sans_26,
+                         Gray::Black);
+        return;
+    }
+    // One item a row; the last row counts whatever doesn't fit.
+    const int rows = std::max(1, (bottom - y) / kPinRowH);
+    const char *at = glance.text;
+    int drawn = 0;
+    while (*at != '\0') {
+        const char *end = std::strchr(at, '\n');
+        const std::string item = end != nullptr ? std::string(at, end) : std::string(at);
+        const bool last_row = drawn == rows - 1;
+        if (last_row && glance.open > rows) {
+            break;
+        }
+        canvas.stroke_rect({x + 2, y + 4, 24, 24}, 3, Gray::Black);
+        canvas.draw_text(x + 42, baseline(), fit_text(item, fonts::ui_sans_26, right - x - 42).c_str(),
+                         fonts::ui_sans_26, Gray::Black);
+        y += kPinRowH;
+        ++drawn;
+        if (end == nullptr) {
+            break;
+        }
+        at = end + 1;
+    }
+    if (glance.open > drawn) {
+        char more[32];
+        std::snprintf(more, sizeof(more), "+ %d more", glance.open - drawn);
+        canvas.draw_text(x + 42, baseline(), more, fonts::ui_sans_26, Gray::Black);
+    }
+}
+
+// Snoozing Pip with something to say (plan §4.5): the day, its forecast and
+// the pinned list or note. Without a pin Pip keeps its full size; with one it
+// makes room.
+void draw_glance_sleep(Canvas &canvas, const SleepView &view)
+{
+    const Glance &glance = *view.glance;
+    const bool portrait = is_portrait(canvas);
+    const bool pinned = glance.pin != static_cast<uint8_t>(GlancePin::None);
+    const int32_t date = glance.shown_date != 0 ? glance_date(glance, view.now) : 0;
+    const GlanceDay *day = glance_day(glance, date);
+    const char *heading = date != 0 ? glance_weekday(date) : "Sleeping...";
+    char month_day[24] = "";
+    if (date != 0) {
+        glance_month_day(date, month_day, sizeof(month_day));
+    }
+    char forecast[64] = "";
+    if (day != nullptr) {
+        glance_forecast(*day, forecast, sizeof(forecast));
+    }
+    // Shown wherever the forecast is: Open-Meteo's data is CC BY 4.0.
+    // Landscape's columns take the short form, as in the Environment tool.
+    const char *credit = day == nullptr ? ""
+                         : portrait     ? "Weather: Open-Meteo.com, CC BY 4.0"
+                                        : "Open-Meteo.com, CC BY 4.0";
+    const auto &small = fonts::ui_sans_20;
+    const auto &text = fonts::ui_sans_26;
+    const int foot = canvas.height() - (portrait ? 24 : 18);
+
+    if (portrait) {
+        constexpr int kSide = 32;
+        const int right = canvas.width() - kSide;
+        const int foot_top = foot - (credit[0] != '\0' ? small.line_height : 0);
+        canvas.draw_text(kSide, foot, credit, small, Gray::Black);
+        const int asleep_top = draw_asleep(canvas, view, kSide, foot_top, right - kSide);
+        if (!pinned) {
+            draw_snoozing_pip(canvas, canvas.width() / 2, 236, view.outfit);
+            int y = 580;
+            canvas.draw_text(kSide, y, heading, fonts::ui_sans_bold_40, Gray::Black);
+            for (const char *line : {static_cast<const char *>(month_day), static_cast<const char *>(forecast)}) {
+                if (line[0] != '\0') {
+                    y += text.line_height + 4;
+                    canvas.draw_text(kSide, y, fit_text(line, text, right - kSide).c_str(), text, Gray::Black);
+                }
+            }
+            canvas.draw_text(kSide, y + small.line_height + 8, "Press any button to wake me.", small, Gray::Black);
+            return;
+        }
+        draw_mini_snoozing_pip(canvas, 0, 12, view.outfit, kGlanceShrink);
+        const int x = kGlancePipW + 8;  // "Wednesday" just fits beside Pip
+        int y = 84;
+        canvas.draw_text(x, y, heading, fonts::ui_sans_bold_40, Gray::Black);
+        if (month_day[0] != '\0') {
+            y += text.line_height + 4;
+            canvas.draw_text(x, y, month_day, text, Gray::Black);
+        }
+        const int w = canvas.width() - x - 12;
+        canvas.draw_wrapped(x, y + small.line_height + 8, w, 2, forecast_lines(forecast, small, w).c_str(), small,
+                            Gray::Black);
+        const int rule = 12 + kGlancePipH + 10;
+        canvas.fill_rect({kSide, rule, right - kSide, 2}, Gray::Black);
+        draw_pin(canvas, glance, kSide, right, rule + 14, asleep_top - 4);
+        return;
+    }
+
+    // Landscape: Pip on the left, the words on the right; with a pin, the day
+    // goes under Pip and the pin takes the right.
+    if (!pinned) {
+        draw_snoozing_pip(canvas, 200, 250, view.outfit);
+        const int w = canvas.width() - kRight - 20;
+        int y = 130;
+        canvas.draw_text(kRight, y, heading, fonts::ui_sans_bold_40, Gray::Black);
+        if (month_day[0] != '\0') {
+            y += text.line_height + 6;
+            canvas.draw_text(kRight, y, month_day, text, Gray::Black);
+        }
+        if (forecast[0] != '\0') {
+            y += text.line_height + 6;
+            const std::string lines = forecast_lines(forecast, text, w);
+            y += (canvas.draw_wrapped(kRight, y, w, 2, lines.c_str(), text, Gray::Black) - 1) * text.line_height;
+        }
+        canvas.draw_text(kRight, y + text.line_height + 14, "Press any button to wake me.", small, Gray::Black);
+        canvas.draw_text(kRight, foot, fit_text(credit, small, w).c_str(), small, Gray::Black);
+        draw_asleep(canvas, view, kRight, foot - (credit[0] != '\0' ? small.line_height : 0), w);
+        return;
+    }
+    constexpr int kEdge = 24;
+    constexpr int kSplit = 388;
+    const int w = kSplit - 16 - kEdge;
+    draw_mini_snoozing_pip(canvas, (kSplit - kGlancePipW) / 2, 8, view.outfit, kGlanceShrink);
+    int y = 8 + kGlancePipH + 10 + fonts::ui_sans_bold_40.ascent;
+    canvas.draw_text(kEdge, y, heading, fonts::ui_sans_bold_40, Gray::Black);
+    if (month_day[0] != '\0') {
+        y += text.line_height + 4;
+        canvas.draw_text(kEdge, y, month_day, text, Gray::Black);
+    }
+    if (forecast[0] != '\0') {
+        y += text.line_height + 2;
+        canvas.draw_wrapped(kEdge, y, w, 2, forecast_lines(forecast, text, w).c_str(), text, Gray::Black);
+    }
+    canvas.draw_text(kEdge, foot, fit_text(credit, small, w).c_str(), small, Gray::Black);
+    draw_asleep(canvas, view, kEdge, foot - (credit[0] != '\0' ? small.line_height : 0), w);
+    canvas.fill_rect({kSplit, 24, 2, canvas.height() - 48}, Gray::Black);
+    draw_pin(canvas, glance, kSplit + 22, canvas.width() - 20, 16, canvas.height() - 14);
 }
 
 // The first character of a UTF-8 string.

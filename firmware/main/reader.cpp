@@ -78,6 +78,7 @@ uint32_t s_first_unsaved = 0;
 uint32_t s_last_change = 0;
 std::vector<Shelved> s_shelf;
 bool s_card_seen = false;
+bool s_last_gone = false;  // the book read last isn't on the card: Companion doesn't offer it
 
 // The phone page works on the books from the web server's task. Between the
 // two tasks, s_files_lock covers the book files: the web side adds, replaces
@@ -480,6 +481,8 @@ void note_place()
 {
     if (s_book) {
         books::remember(s_state, s_book_id, s_book->offset(), s_book->meta().text_size);
+        s_state.last_title = s_book->meta().title;  // for Companion's Continue reading
+        s_last_gone = false;
         mark_unsaved();
     }
 }
@@ -723,8 +726,8 @@ std::string index_path(const std::string &dir, uint32_t key)
 }
 
 // The open book's pages for its current layout: from the card, else laid out
-// now (Pip says so first) and kept.
-void lay_out(ReaderScreen &reader, const std::function<void()> &draw_now)
+// now (Pip says so first) and kept. False when the card didn't read properly.
+bool lay_out(ReaderScreen &reader, const std::function<void()> &draw_now)
 {
     const std::string dir = cache_dir(s_book_id);
     const uint32_t key = s_book->layout().key();
@@ -733,8 +736,11 @@ void lay_out(ReaderScreen &reader, const std::function<void()> &draw_now)
     std::vector<books::Cursor> pages;
     if (read_file(index_path(dir, key), bytes, 4 * 1024 * 1024) &&
         books::index_from_bytes(bytes, key, text_size, pages)) {
-        s_book->set_pages(std::move(pages));
-        return;
+        if (books::reaches_end(s_book->window(), s_book->layout(), pages)) {
+            s_book->set_pages(std::move(pages));
+            return true;
+        }
+        ESP_LOGW(kTag, "the page index stops before the book does; laying it out again");
     }
     reader.set_busy("Laying out...", "Working out where the pages break, for this text size. I'll remember it.");
     draw_now();
@@ -742,18 +748,33 @@ void lay_out(ReaderScreen &reader, const std::function<void()> &draw_now)
     const int64_t read_before = s_source->us;
     const uint64_t bytes_before = s_source->bytes;
     const uint32_t reads_before = s_file->file_reads();
-    pages = books::paginate(s_book->window(), s_book->layout(), [](uint32_t) {
+    books::TextWindow &text = s_book->window();
+    text.take_failed();  // an earlier error
+    pages = books::paginate(text, s_book->layout(), [](uint32_t) {
         vTaskDelay(1);
         return true;
     });
+    const bool whole = !text.take_failed() && books::reaches_end(text, s_book->layout(), pages);
     ESP_LOGI(kTag, "laid out %u pages in %" PRId64 " ms; card reads %" PRId64 " ms (%" PRIu64 " bytes in %" PRIu32
                    " reads)",
              static_cast<unsigned>(pages.size()), (esp_timer_get_time() - start) / 1000,
              (s_source->us - read_before) / 1000, s_source->bytes - bytes_before, s_file->file_reads() - reads_before);
-    if (!pages.empty() && !write_file(index_path(dir, key), books::index_to_bytes(pages, key, text_size))) {
+    if (!whole) {
+        ESP_LOGE(kTag, "a card error while laying out; not kept");
+        return false;
+    }
+    if (!write_file(index_path(dir, key), books::index_to_bytes(pages, key, text_size))) {
         ESP_LOGW(kTag, "couldn't keep the page index");
     }
     s_book->set_pages(std::move(pages));
+    return true;
+}
+
+// Closes a book that couldn't be laid out, leaving its saved place as it was.
+void give_up_book()
+{
+    s_book.reset();  // so close_book() has no place to note
+    close_book();
 }
 
 void open(ReaderScreen &reader, const Shelved &book, const std::function<void()> &draw_now)
@@ -808,7 +829,11 @@ void open(ReaderScreen &reader, const Shelved &book, const std::function<void()>
     s_source = std::make_unique<TimedSource>(*s_file);
     s_book_id = book.id;
     s_book = std::make_unique<books::OpenBook>(*s_source, std::move(meta), pip::ui::reader_spec(reader.text_size()));
-    lay_out(reader, draw_now);
+    if (!lay_out(reader, draw_now)) {
+        give_up_book();
+        reader.failed("The card didn't read properly.");
+        return;
+    }
     if (const books::Place *place = books::find_place(s_state, book.id)) {
         s_book->go_to_offset(place->offset);
     }
@@ -837,6 +862,13 @@ const Shelved *shelved_id(const std::string &id)
         }
     }
     return nullptr;
+}
+
+// Tells the shell about the book read last (Companion's Continue reading, the
+// Reader's tile).
+void show_last(pip::ui::Shell &shell)
+{
+    shell.set_last_book(s_state.last_title, s_last_gone ? -1 : books::percent_read(s_state, s_state.last));
 }
 
 // The library page on screen, with its books' thumbnails to find.
@@ -927,9 +959,12 @@ void load(pip::ui::Shell &shell, bool storage_ok)
     if (storage_ok && books::load_newest(pip::storage::read_copies(kRecord), s_state) >= 0) {
         ESP_LOGI(kTag, "loaded places seq=%" PRIu32 ": %u books", s_state.seq,
                  static_cast<unsigned>(s_state.places.size()));
+    } else if (storage_ok) {
+        pip::storage::keep_unreadable(kRecord);
     }
     if (ReaderScreen *reader = shell.reader()) {
         reader->set_prefs(s_state.size, s_state.clockwise);
+        show_last(shell);
     }
 }
 
@@ -939,7 +974,8 @@ void service(pip::ui::Shell &shell, const std::function<bool()> &card, const std
     if (reader == nullptr) {
         return;
     }
-    if (reader->take_moved()) {
+    const bool moved = reader->take_moved();
+    if (moved) {
         s_state.size = reader->text_size();
         s_state.clockwise = reader->clockwise();
         note_place();
@@ -980,6 +1016,31 @@ void service(pip::ui::Shell &shell, const std::function<bool()> &card, const std
         shell.reader_updated();
         break;
     }
+    case ReaderScreen::Request::Resume: {
+        if (s_book && s_book_id == s_state.last) {
+            reader->opened(s_book.get());  // left open: straight to its page
+            shell.reader_updated();
+            break;
+        }
+        reader->set_busy("Opening your book...", s_state.last_title);
+        draw_now();
+        s_shelf_changed = false;
+        const ReaderScreen::Shelf shelf = scan(card());
+        s_card_seen = shelf != ReaderScreen::Shelf::NoCard;
+        reader->set_shelf(shelf, entries());
+        if (const Shelved *book = shelved_id(s_state.last)) {
+            const Shelved copy = *book;
+            open(*reader, copy, draw_now);
+            reader->set_shelf(ReaderScreen::Shelf::Ready, entries());
+        } else if (s_card_seen) {
+            s_last_gone = true;  // Companion stops offering it until a book is opened
+            reader->failed("That book isn't on the card any more.");
+        } else {
+            reader->failed("");  // the library says there's no card
+        }
+        shell.reader_updated();
+        break;
+    }
     case ReaderScreen::Request::Open:
         if (const pip::ui::LibraryEntry *entry = reader->chosen()) {
             if (const Shelved *book = shelved(entry->file)) {
@@ -993,11 +1054,16 @@ void service(pip::ui::Shell &shell, const std::function<bool()> &card, const std
     case ReaderScreen::Request::Relayout:
         if (s_book) {
             s_book->set_spec(pip::ui::reader_spec(reader->text_size()));
-            lay_out(*reader, draw_now);
-            reader->opened(s_book.get());
+            if (lay_out(*reader, draw_now)) {
+                reader->opened(s_book.get());
+                ESP_LOGI(kTag, "text size %d: page %d of %d", reader->text_size(), s_book->page() + 1,
+                         s_book->page_count());
+            } else {
+                reader->closed();
+                give_up_book();
+                reader->failed("The card didn't read properly.");
+            }
             reader->set_shelf(ReaderScreen::Shelf::Ready, entries());
-            ESP_LOGI(kTag, "text size %d: page %d of %d", reader->text_size(), s_book->page() + 1,
-                     s_book->page_count());
         }
         shell.reader_updated();
         break;
@@ -1011,6 +1077,9 @@ void service(pip::ui::Shell &shell, const std::function<bool()> &card, const std
         break;
     case ReaderScreen::Request::None:
         break;
+    }
+    if (moved || request != ReaderScreen::Request::None) {
+        show_last(shell);
     }
     find_covers(shell, *reader);
     if (s_unsaved && (static_cast<int32_t>(now_ms() - (s_last_change + kSaveQuietMs)) >= 0 ||

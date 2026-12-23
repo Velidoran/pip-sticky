@@ -210,6 +210,16 @@ class ServerTest(unittest.TestCase):
         connection.endheaders()
         self.assertEqual(connection.getresponse().status, 413)
 
+    def test_a_negative_length_is_refused_before_reading(self):
+        connection = self.connect()
+        connection.putrequest("POST", "/v1/audio/transcriptions")
+        connection.putheader("Authorization", "Bearer " + self.issued)
+        connection.putheader("Content-Type", "multipart/form-data; boundary=x")
+        connection.putheader("Content-Length", "-1")
+        connection.endheaders()
+        self.assertEqual(connection.getresponse().status, 400)
+        self.assertEqual(self.heard, [])
+
     def test_one_connection_many_notes(self):
         connection = self.connect()
         for count in (160, 320):

@@ -10,9 +10,19 @@
 // power loss; write_atomic() keeps each record's contents safe on top of that.
 namespace pip::storage {
 
-// Mounts `userdata` (LittleFS) at /data, formatting it when it holds no valid
-// file system (the first boot after the partition table changed).
-esp_err_t mount_userdata();
+enum class Mount : unsigned char {
+    Ok,
+    Damaged,  // it has held files, but doesn't mount: left untouched
+    Failed,   // no partition, or no memory
+};
+// Mounts `userdata` (LittleFS) at /data. A partition that never held a file
+// system (a first install, an erased chip, other firmware's data) is formatted.
+// One that did, but doesn't mount now, isn't: that would wipe Pip without
+// asking (review finding 26, 2026-12-22).
+Mount mount_userdata();
+// Formats it, mounted or not. Everything Pip knows goes, but not the Wi-Fi
+// details, which are in `nvs`.
+esp_err_t erase_userdata();
 
 // Writes a record so that a reset at any moment leaves at least one complete
 // copy: the new contents go to <name>.tmp and are synced, the current file
@@ -28,6 +38,11 @@ esp_err_t replace(const char *name, const std::string &contents);
 // Every stored copy of a record, in the order <name>, <name>.tmp, <name>.bak;
 // missing copies are empty strings. The caller picks the newest valid one.
 std::vector<std::string> read_copies(const char *name);
+
+// For a record none of whose copies loads. Any there are renamed to .bad
+// first, because the next two saves would otherwise delete them. True when
+// there was something to keep; a first boot has nothing.
+bool keep_unreadable(const char *name);
 
 // Appends `text` to a plain file (not a record: no copies), synced before it
 // returns. LittleFS keeps the file whole across a reset; the append itself

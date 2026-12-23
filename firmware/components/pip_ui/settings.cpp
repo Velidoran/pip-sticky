@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 
 #include "pip/gfx/fonts.h"
 #include "pip/state/clock.h"
+#include "pip/state/screen.h"
 #include "pip/net/wire.h"
 #include "pip/ui/chrome.h"
 #include "pip/ui/qr.h"
@@ -166,6 +168,56 @@ void draw_voice_page(Canvas &canvas, const SettingsView &view, HitList &targets)
     add_button(canvas, targets, kTargetVoicePageBack, at.button(3), "Back", false);
 }
 
+// A tick box with its words beside it, `top` the box's top edge; the whole
+// line is the target. Returns the height it takes.
+int draw_tick(Canvas &canvas, HitList &targets, const Layout &at, int top, int id, const char *label, bool on)
+{
+    constexpr int kBox = 28;
+    const Rect tick = {at.left, top, kBox, kBox};
+    canvas.stroke_rect(tick, 3, Gray::Black);
+    if (on) {
+        canvas.line({tick.x + 6, tick.y + 15}, {tick.x + 12, tick.y + 21}, 4, Gray::Black);
+        canvas.line({tick.x + 12, tick.y + 21}, {tick.x + 23, tick.y + 7}, 4, Gray::Black);
+    }
+    const int label_x = at.left + kBox + 14;
+    const int lines =
+        canvas.draw_wrapped(label_x, top + 22, at.right - label_x, 2, label, fonts::ui_sans_26, Gray::Black);
+    const int height = std::max(fonts::ui_sans_26.line_height * std::max(lines, 1), kBox);
+    targets.add(id, {at.left, top - 8, at.right - at.left, height + 16});
+    return height;
+}
+
+// Sound and sleep: whether Pip makes any sound, and how long it stays awake
+// with nobody touching it.
+void draw_sound_page(Canvas &canvas, const SettingsView &view, HitList &targets)
+{
+    const Layout at(canvas);
+    const int width = at.right - at.left;
+    canvas.draw_text(at.left, 104, "Sound and sleep", fonts::ui_sans_bold_40, Gray::Black);
+    int y = 132;
+    y += draw_tick(canvas, targets, at, y, kTargetSound, "Chimes and beeps", view.sound) + 22;
+    const int small = fonts::ui_sans_20.line_height;
+    y += small * canvas.draw_wrapped(at.left, y, width, 2,
+                                     view.sound ? "For focus sessions, the life counter and special days."
+                                                : "I'll stay quiet, even when a focus session ends.",
+                                     fonts::ui_sans_20, Gray::Black);
+    y += at.portrait ? 40 : 16;
+    char line[64];
+    std::snprintf(line, sizeof(line), "I fall asleep after %d minute%s.", view.sleep_minutes,
+                  view.sleep_minutes == 1 ? "" : "s");
+    y += fonts::ui_sans_26.line_height * canvas.draw_wrapped(at.left, y, width, 2, line, fonts::ui_sans_26, Gray::Black);
+    canvas.draw_wrapped(at.left, y, width, at.portrait ? 4 : 2,
+                        "That's with nobody touching me. A book gets 10 minutes, and the life counter 30. Staying "
+                        "awake longer uses more battery.",
+                        fonts::ui_sans_20, Gray::Black);
+    for (int i = 0; i < static_cast<int>(std::size(state::kSleepMinutes)); ++i) {
+        std::snprintf(line, sizeof(line), "%d min", state::kSleepMinutes[i]);
+        add_button(canvas, targets, kTargetSleepAfter + i, at.button(i), line,
+                   view.sleep_minutes == state::kSleepMinutes[i]);
+    }
+    add_button(canvas, targets, kTargetSoundBack, at.button(3), "Back", false);
+}
+
 // How Pip is held: portrait or landscape, and turned around for the other
 // hand or the buttons' other side.
 void draw_screen(Canvas &canvas, const SettingsView &view, HitList &targets)
@@ -182,22 +234,11 @@ void draw_screen(Canvas &canvas, const SettingsView &view, HitList &targets)
                              "Choose how you like to hold me. Turn around puts my buttons on the other side.",
                              fonts::ui_sans_20, Gray::Black);
     // Holiday outfits (plan §3.11): a tick box; the whole line is the target.
-    const int box = 28;
     const int top = y + 14;
-    const Rect tick = {at.left, top, box, box};
-    canvas.stroke_rect(tick, 3, Gray::Black);
-    if (view.outfits) {
-        canvas.line({tick.x + 6, tick.y + 15}, {tick.x + 12, tick.y + 21}, 4, Gray::Black);
-        canvas.line({tick.x + 12, tick.y + 21}, {tick.x + 23, tick.y + 7}, 4, Gray::Black);
-    }
-    const int label_x = at.left + box + 14;
-    const int label_lines =
-        canvas.draw_wrapped(label_x, top + 22, at.right - label_x, 2, "Dress up for holidays and birthdays",
-                            fonts::ui_sans_26, Gray::Black);
-    const int line_h = fonts::ui_sans_26.line_height * std::max(label_lines, 1);
-    targets.add(kTargetScreenOutfits, {at.left, top - 8, width, std::max(line_h, box) + 16});
+    const int tick_h = draw_tick(canvas, targets, at, top, kTargetScreenOutfits, "Dress up for holidays and birthdays",
+                                 view.outfits);
     if (view.portrait) {
-        canvas.draw_wrapped(at.left, top + std::max(line_h, box) + 34, width, 3,
+        canvas.draw_wrapped(at.left, top + tick_h + 34, width, 3,
                             "A life counter game for three or four still lies sideways.",
                             fonts::ui_sans_20, Gray::Black);
     }
@@ -240,6 +281,7 @@ struct Values {
     char wifi[48];
     char clock[112];
     char screen[48];
+    char sound[48];
     char voice[48];
     char phone[64];
     char about[96];
@@ -266,6 +308,8 @@ void make_values(const SettingsView &view, Values &out)
     }
     std::snprintf(out.screen, sizeof(out.screen), "%s%s", view.portrait ? "Portrait" : "Landscape",
                   view.turned ? ", turned around" : "");
+    std::snprintf(out.sound, sizeof(out.sound), "Sounds %s, sleeps after %d min", view.sound ? "on" : "off",
+                  view.sleep_minutes);
     if (net.voice_service[0] == '\0') {
         std::snprintf(out.voice, sizeof(out.voice), "No transcription yet");
     } else if (std::strcmp(net.voice_service, "OpenAI") == 0) {
@@ -308,7 +352,8 @@ void draw_list(Canvas &canvas, const SettingsView &view, HitList &targets)
     };
     const Row rows[] = {
         {kTargetNetworks, "Wi-Fi", values.wifi},       {kTargetClockPage, "Clock", values.clock},
-        {kTargetScreen, "Screen", values.screen},      {kTargetVoicePage, "Voice notes", values.voice},
+        {kTargetScreen, "Screen", values.screen},      {kTargetSoundPage, "Sound and sleep", values.sound},
+        {kTargetVoicePage, "Voice notes", values.voice},
         {kTargetPhonePage, "Phone page", values.phone}, {kTargetAboutPage, "About", values.about},
     };
     const bool portrait = is_portrait(canvas);
@@ -317,14 +362,15 @@ void draw_list(Canvas &canvas, const SettingsView &view, HitList &targets)
     const char *arrow = "\xE2\x86\x92";
     const int arrow_x = right - gfx::text_width(fonts::ui_sans_bold_22, arrow);
     int top = kStatusHeight + 8;
-    int row_h = (tab_top(canvas) - 8 - top) / 6;  // landscape: 56
+    constexpr int kRows = static_cast<int>(std::size(rows));
+    int row_h = (tab_top(canvas) - 8 - top) / kRows;  // landscape: 48
     if (portrait) {
         canvas.draw_text(left, 104, "Settings", fonts::ui_sans_bold_40, Gray::Black);
         top = 124;
         row_h = 80;
     }
     constexpr int kLabelColumn = 190;  // landscape: values start after the labels
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < kRows; ++i) {
         const Row &row = rows[i];
         const int y = top + i * row_h;
         if (i > 0) {
@@ -529,6 +575,7 @@ void draw_about_page(Canvas &canvas, const SettingsView &view, HitList &targets)
     }
     const char *buttons = "Buttons: press OK for home, hold OK to talk, hold Up to go back, hold Up and Down to sleep.";
     const char *going_back = "Seeed's own firmware can be put back from seeedstudio.com/sticky/playground.";
+    Rect again = at.button(2);
     if (at.portrait) {
         y += 6;
         y += fonts::ui_sans_20.line_height *
@@ -536,10 +583,13 @@ void draw_about_page(Canvas &canvas, const SettingsView &view, HitList &targets)
         canvas.draw_wrapped(at.left, y + 8, width, 3, going_back, fonts::ui_sans_20, Gray::Black);
     } else {
         canvas.draw_wrapped(at.left, y - 6, width, 2, buttons, fonts::ui_sans_20, Gray::Black);
-        // Beside Back: the button row's first three places.
+        // Beside Back: the button row's first three places. The welcome goes
+        // up by the title, where the lines are short.
         canvas.draw_wrapped(at.left, at.button(0).y + 24, at.button(3).x - 16 - at.left, 2, going_back,
                             fonts::ui_sans_20, Gray::Black);
+        again = {at.right - 216, 80, 216, 60};
     }
+    add_button(canvas, targets, kTargetWelcomeAgain, again, "Welcome again", false);
     add_button(canvas, targets, kTargetAboutBack, at.button(3), "Back", false);
 }
 
@@ -560,6 +610,9 @@ void draw_settings_content(Canvas &canvas, const SettingsView &view, HitList &ta
     case SettingsPage::Screen:
         draw_screen(canvas, view, targets);
         return;
+    case SettingsPage::Sound:
+        draw_sound_page(canvas, view, targets);
+        return;
     case SettingsPage::Voice:
         draw_voice_page(canvas, view, targets);
         return;
@@ -572,8 +625,11 @@ void draw_settings_content(Canvas &canvas, const SettingsView &view, HitList &ta
     }
 }
 
-void draw_setup_content(Canvas &canvas, const NetView &net, HitList &targets)
+void draw_setup_content(Canvas &canvas, const NetView &net, HitList &targets, int button, const char *label)
 {
+    if (label == nullptr) {
+        label = net.setup == net::SetupState::Waiting ? "Cancel" : "Done";
+    }
     // A phone's camera joins the hotspot from the QR code; the same details
     // are spelled out beside it (landscape) or below it (portrait) for typing.
     const std::string payload = net::wifi_qr_payload(net.hotspot, net.passphrase);
@@ -600,7 +656,7 @@ void draw_setup_content(Canvas &canvas, const NetView &net, HitList &targets)
         const Rect cancel = {canvas.width() - kSide - 172, tab_top(canvas) - 12 - 56, 172, 56};
         canvas.draw_wrapped(kSide, hint + used * fonts::ui_sans_20.line_height + 6, width, 2, net.setup_line,
                             fonts::ui_sans_bold_22, Gray::Black);
-        add_button(canvas, targets, kTargetSetupCancel, cancel, "Cancel", false);
+        add_button(canvas, targets, button, cancel, label, false);
         return;
     }
     constexpr int kLeft = 48;
@@ -619,7 +675,7 @@ void draw_setup_content(Canvas &canvas, const NetView &net, HitList &targets)
                         fonts::ui_sans_20, Gray::Black);
     canvas.draw_wrapped(kLeft, 384, kTextWidth, 1, net.setup_line, fonts::ui_sans_bold_22, Gray::Black);
 
-    add_button(canvas, targets, kTargetSetupCancel, {604, 316, 172, 64}, "Cancel", false);
+    add_button(canvas, targets, button, {604, 316, 172, 64}, label, false);
 }
 
 }  // namespace pip::ui

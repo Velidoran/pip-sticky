@@ -1,6 +1,7 @@
 #include "pip/books/zip.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace pip::books {
@@ -13,6 +14,20 @@ constexpr size_t kEndSize = 22;
 constexpr size_t kCentralSize = 46;
 constexpr size_t kLocalSize = 30;
 constexpr size_t kMaxComment = 0xFFFF;
+constexpr uint32_t kMaxDirectory = 4 * 1024 * 1024;  // 4,096 entries need about 0.5 MB
+constexpr size_t kSpare = 256 * 1024;                // left for everything else
+
+// Whether there's memory for `bytes`. A string or vector that can't grow
+// aborts on the device, which restarted Pip each time the library opened on a
+// book with a huge cover (review finding 16, 2026-12-22). The volatile keeps
+// the compiler from dropping the try.
+bool room_for(size_t bytes)
+{
+    void *volatile probe = std::malloc(bytes + kSpare);
+    const bool room = probe != nullptr;
+    std::free(probe);
+    return room;
+}
 
 uint16_t u16(const uint8_t *p)
 {
@@ -101,8 +116,12 @@ Zip::Error Zip::open(Source &source)
     if (count == 0xFFFF || directory_offset == 0xFFFFFFFF) {
         return Error::Unsupported;  // zip64
     }
-    if (static_cast<uint64_t>(directory_offset) + directory_size > size || count > kMaxEntries) {
+    if (static_cast<uint64_t>(directory_offset) + directory_size > size || count > kMaxEntries ||
+        directory_size > kMaxDirectory) {
         return Error::Damaged;
+    }
+    if (!room_for(directory_size)) {
+        return Error::NoMemory;
     }
     buffer.resize(directory_size);
     if (source.read(directory_offset, buffer.data(), directory_size) != directory_size) {
@@ -223,6 +242,9 @@ Zip::Error Zip::read(std::string_view name, Inflater &inflater, std::string &out
     }
     if (entry->size > limit) {
         return Error::TooBig;
+    }
+    if (!room_for(entry->size)) {
+        return Error::NoMemory;
     }
     StringSink sink;
     sink.bytes.reserve(entry->size);

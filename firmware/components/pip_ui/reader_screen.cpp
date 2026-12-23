@@ -45,6 +45,14 @@ void ReaderScreen::reset()
     request_ = Request::Library;
 }
 
+void ReaderScreen::resume()
+{
+    view_ = View::Library;
+    shelf_ = Shelf::Looking;
+    note_.clear();
+    request_ = Request::Resume;
+}
+
 bool ReaderScreen::back()
 {
     switch (view_) {

@@ -104,6 +104,12 @@ esp_err_t restore_settings(const Settings &settings);
 // everything and restarts into it.
 bool take_restart();
 
+// Pip's name, for the setup page and the phone page to show; the caller sets
+// it at boot and whenever it changes. take_name() is true once after a page
+// gave a new one (cleaned, and drawable: pip/state/pet_state.h).
+void set_pet_name(const std::string &name);
+bool take_name(std::string &name);
+
 // Opens the encrypted storage and starts the service task. Wi-Fi stays off
 // until a job needs it.
 esp_err_t start();
@@ -124,9 +130,9 @@ void request_transcribe();  // join Wi-Fi and send the waiting voice notes, if t
 void request_listen(int channel = 0);
 void request_listen_stop();
 // While listening, capture frames to the card as PCAP (plan §4.3). `filter`
-// chooses frames; for CaptureFilter::OneNetwork, `notable_index` is the row in
-// listening().notable to capture (the address stays inside pip_net).
-void request_capture_start(CaptureFilter filter, int notable_index = -1);
+// chooses frames; for CaptureFilter::OneNetwork, `network_key` is the
+// NotableNetwork::key of the one to capture (the address stays inside pip_net).
+void request_capture_start(CaptureFilter filter, uint32_t network_key = 0);
 void request_capture_stop();
 // The wall clock for capture timestamps: epoch seconds = device uptime + this.
 void set_capture_time(int64_t offset_seconds);
@@ -149,7 +155,11 @@ size_t take_pwn_sightings(PwnSighting *out, size_t max);
 size_t listen_networks(uint8_t out[][6], size_t max);
 
 // Stops whatever is running and switches Wi-Fi off, waiting up to timeout_ms.
-void shutdown(uint32_t timeout_ms);
+// False when it's still at it: then it may have a file open on the card, which
+// mustn't be unmounted until shutdown_done() says so.
+bool shutdown(uint32_t timeout_ms);
+// After a shutdown() that ran out of time: waits again. True once it's done.
+bool shutdown_done(uint32_t timeout_ms);
 
 // A completed SNTP sync: UTC epoch seconds at monotonic time at_ms
 // (esp_timer milliseconds). True once per sync.

@@ -17,8 +17,9 @@ using gfx::Rect;
 namespace fonts = gfx::fonts;
 
 constexpr int kLeft = 24;
-constexpr int kRowsTop = 172;          // landscape; portrait's summary takes two lines more
-constexpr int kPortraitRowsTop = 220;
+constexpr int kRowsTop = 172;          // landscape; portrait's summary takes a line more
+constexpr int kPortraitRowsTop = 202;
+constexpr int kPortraitTextX = 132;    // portrait: clear of the widest time, "12:56 am"
 constexpr int kRowHeight = 37;
 constexpr const char *kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 constexpr const char *kWeekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
@@ -59,19 +60,23 @@ int rows_top(const Canvas &canvas)
 
 }  // namespace
 
-void describe_event(const state::Event &event, char *out, size_t size)
+void describe_event(const state::Event &event, char *out, size_t size, bool brief, const char *pet_name)
 {
     // int32_t is long on the ESP32 and int on the PC: format plain ints.
     const int value = static_cast<int>(event.value);
     const int extra = static_cast<int>(event.extra);
     switch (event.kind) {
     case state::EventKind::Hatched:
-        std::snprintf(out, size, "Pip hatched. Hello!");
+        std::snprintf(out, size, "%s hatched. Hello!", pet_name);
         return;
     case state::EventKind::FocusDone:
         std::snprintf(out, size, "Focused for %d minute%s.", value, value == 1 ? "" : "s");
         return;
     case state::EventKind::SudokuSolved:
+        if (brief) {
+            std::snprintf(out, size, "%s Sudoku in %d min.", kLevels[std::clamp(value, 0, 2)], extra);
+            return;
+        }
         std::snprintf(out, size, "Solved a%s %s Sudoku in %d minute%s.", value == 0 ? "n" : "",
                       kLevels[std::clamp(value, 0, 2)], extra, extra == 1 ? "" : "s");
         return;
@@ -83,7 +88,11 @@ void describe_event(const state::Event &event, char *out, size_t size)
         }
         return;
     case state::EventKind::VoiceNote:
-        if (value < 60) {
+        if (brief && value < 60) {
+            std::snprintf(out, size, "Voice note, %d second%s.", value, value == 1 ? "" : "s");
+        } else if (brief) {
+            std::snprintf(out, size, "Voice note, %d:%02d.", value / 60, value % 60);
+        } else if (value < 60) {
             std::snprintf(out, size, "Recorded a %d-second voice note.", value);
         } else {
             std::snprintf(out, size, "Recorded a %d:%02d voice note.", value / 60, value % 60);
@@ -113,8 +122,8 @@ std::vector<JournalRow> journal_rows(const JournalView &view)
     if (view.voice_waiting > 0) {
         JournalRow row;
         std::snprintf(row.time, sizeof(row.time), "Now");
-        std::snprintf(row.text, sizeof(row.text), "%d voice note%s waiting for transcription.", view.voice_waiting,
-                      view.voice_waiting == 1 ? "" : "s");
+        std::snprintf(row.text, sizeof(row.text), "%d voice note%s waiting%s.", view.voice_waiting,
+                      view.voice_waiting == 1 ? "" : "s", view.brief ? "" : " for transcription");
         rows.push_back(row);
     }
     if (view.journal == nullptr) {
@@ -160,7 +169,8 @@ std::vector<JournalRow> journal_rows(const JournalView &view)
             add_heading(heading);
             shown_day = INT64_MAX;
         }
-        describe_event(*event, row.text, sizeof(row.text));
+        describe_event(*event, row.text, sizeof(row.text), view.brief,
+                       view.pet != nullptr ? view.pet->name.c_str() : "Pip");
         rows.push_back(row);
     }
     return rows;
@@ -168,7 +178,7 @@ std::vector<JournalRow> journal_rows(const JournalView &view)
 
 int journal_rows_for(const Canvas &canvas)
 {
-    return (tab_top(canvas) - rows_top(canvas)) / kRowHeight;  // 6 in landscape, 13 in portrait
+    return (tab_top(canvas) - rows_top(canvas)) / kRowHeight;  // 6 in landscape, 14 in portrait
 }
 
 int journal_pages(const JournalView &view)
@@ -196,27 +206,32 @@ void draw_journal_content(Canvas &canvas, const JournalView &view, HitList &targ
     } else {
         std::snprintf(since, sizeof(since), "before the clock was set");
     }
-    std::snprintf(line, sizeof(line), "Together since %s, %u visit%s, %u tickle%s", since,
-                  static_cast<unsigned>(pet.boots), pet.boots == 1 ? "" : "s", static_cast<unsigned>(pet.tickles),
-                  pet.tickles == 1 ? "" : "s");
-    // Portrait has room for each to take two lines.
-    const int summary_lines = portrait ? 2 : 1;
-    const int second = 134 + summary_lines * fonts::ui_sans_20.line_height;
+    const auto summary = [&](int index) {
+        canvas.draw_text(kLeft, 134 + index * fonts::ui_sans_20.line_height,
+                         fit_text(line, fonts::ui_sans_20, right - kLeft).c_str(), fonts::ui_sans_20, Gray::Black);
+    };
+    const auto plural = [](unsigned count) { return count == 1 ? "" : "s"; };
+    const unsigned visits = static_cast<unsigned>(pet.boots);
+    const unsigned tickles = static_cast<unsigned>(pet.tickles);
+    const unsigned met = static_cast<unsigned>(pet.networks_met);
     if (portrait) {
-        canvas.draw_wrapped(kLeft, 134, right - kLeft, 2, line, fonts::ui_sans_20, Gray::Black);
+        // Three short lines, each a thought of its own.
+        std::snprintf(line, sizeof(line), "Together since %s", since);
+        summary(0);
+        std::snprintf(line, sizeof(line), "%u visit%s, %u tickle%s, %u network%s", visits, plural(visits), tickles,
+                      plural(tickles), met, plural(met));
+        summary(1);
+        std::snprintf(line, sizeof(line), "%u min of focus, %d Sudoku solved", static_cast<unsigned>(pet.focus_minutes),
+                      view.sudoku_solved);
+        summary(2);
     } else {
-        canvas.draw_text(kLeft, 134, fit_text(line, fonts::ui_sans_20, right - kLeft).c_str(), fonts::ui_sans_20,
-                         Gray::Black);
-    }
-    std::snprintf(line, sizeof(line), "Focus %u session%s (%u min), %d Sudoku solved, %u network%s met",
-                  static_cast<unsigned>(pet.focus_sessions), pet.focus_sessions == 1 ? "" : "s",
-                  static_cast<unsigned>(pet.focus_minutes), view.sudoku_solved,
-                  static_cast<unsigned>(pet.networks_met), pet.networks_met == 1 ? "" : "s");
-    if (portrait) {
-        canvas.draw_wrapped(kLeft, second, right - kLeft, 2, line, fonts::ui_sans_20, Gray::Black);
-    } else {
-        canvas.draw_text(kLeft, second, fit_text(line, fonts::ui_sans_20, right - kLeft).c_str(), fonts::ui_sans_20,
-                         Gray::Black);
+        std::snprintf(line, sizeof(line), "Together since %s, %u visit%s, %u tickle%s", since, visits, plural(visits),
+                      tickles, plural(tickles));
+        summary(0);
+        std::snprintf(line, sizeof(line), "Focus %u session%s (%u min), %d Sudoku solved, %u network%s met",
+                      static_cast<unsigned>(pet.focus_sessions), plural(static_cast<unsigned>(pet.focus_sessions)),
+                      static_cast<unsigned>(pet.focus_minutes), view.sudoku_solved, met, plural(met));
+        summary(1);
     }
 
     const std::vector<JournalRow> rows = journal_rows(view);
@@ -252,13 +267,12 @@ void draw_journal_content(Canvas &canvas, const JournalView &view, HitList &targ
         if (row.heading) {
             canvas.draw_text(kLeft, baseline, row.text, fonts::ui_sans_bold_22, Gray::Black);
         } else {
-            canvas.draw_text(kLeft + 16, baseline, row.time, fonts::ui_sans_20, Gray::Black);
-            // Portrait's narrower column takes a long event in the smaller type before cutting it.
-            const int text_x = portrait ? 134 : 150;
-            const int room = right - text_x;
-            const bool smaller = portrait && gfx::text_width(fonts::ui_sans_26, row.text) > room;
-            const gfx::Font &font = smaller ? fonts::ui_sans_20 : fonts::ui_sans_26;
-            canvas.draw_text(text_x, baseline, fit_text(row.text, font, room).c_str(), font, Gray::Black);
+            // Portrait: the time at the edge and one type size for every row,
+            // in the short wording (view.brief), which fits.
+            canvas.draw_text(portrait ? kLeft : kLeft + 16, baseline, row.time, fonts::ui_sans_20, Gray::Black);
+            const int text_x = portrait ? kPortraitTextX : 150;
+            const gfx::Font &font = portrait ? fonts::ui_sans_20 : fonts::ui_sans_26;
+            canvas.draw_text(text_x, baseline, fit_text(row.text, font, right - text_x).c_str(), font, Gray::Black);
         }
     }
 }

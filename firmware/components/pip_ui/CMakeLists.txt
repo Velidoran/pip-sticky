@@ -4,6 +4,7 @@ idf_component_register(
     SRCS
         "chrome.cpp"
         "env_screen.cpp"
+        "glance.cpp"
         "hit.cpp"
         "images_screen.cpp"
         "home_screen.cpp"
@@ -21,6 +22,7 @@ idf_component_register(
         "shell.cpp"
         "sudoku_screen.cpp"
         "voice_screen.cpp"
+        "welcome.cpp"
         "wifi_screen.cpp"
     INCLUDE_DIRS "include"
     REQUIRES pip_books pip_gfx pip_input pip_state pip_pet pip_focus pip_notes pip_env pip_net pip_social pip_sudoku pip_voice qrcodegen

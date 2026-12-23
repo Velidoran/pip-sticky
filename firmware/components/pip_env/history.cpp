@@ -63,8 +63,15 @@ bool record(History &history, int64_t epoch, const Indoor &reading)
             history.humidity[index_of(s)] = History::kNone;
         }
         history.newest = slot;
-    } else if (!in_window(history, slot)) {
-        return false;
+    } else if (slot < history.newest) {
+        // The clock was put back, so what's dated after now was dated wrong.
+        // Kept, a clock once far ahead would stop the history until the real
+        // time caught up (review finding 22, 2026-12-22).
+        const int64_t ahead = std::min<int64_t>(history.newest - slot, kSlots);
+        for (int64_t s = history.newest - ahead; s <= history.newest; ++s) {
+            history.humidity[index_of(s)] = History::kNone;
+        }
+        history.newest = slot;
     }
     const int i = index_of(slot);
     if (history.humidity[i] != History::kNone) {
@@ -81,10 +88,7 @@ bool wants_reading(const History &history, int64_t epoch)
         return false;
     }
     const int64_t slot = slot_of(epoch);
-    if (history.newest <= 0 || slot > history.newest) {
-        return true;
-    }
-    return in_window(history, slot) && history.humidity[index_of(slot)] == History::kNone;
+    return history.newest <= 0 || slot != history.newest || history.humidity[index_of(slot)] == History::kNone;
 }
 
 bool reading_at(const History &history, int64_t slot, Indoor &out)
