@@ -3,8 +3,9 @@
 </p>
 
 <p align="center">
+  <a href="https://www.seeedstudio.com/sticky/playground/blip/"><b>Sticky Playground</b></a> ·
   <a href="https://github.com/Velidoran/pip-sticky/releases/latest"><b>Download</b></a> ·
-  <a href="#meet-pip">Meet Blip</a> ·
+  <a href="#meet-blip">Meet Blip</a> ·
   <a href="#the-toolkit">The toolkit</a> ·
   <a href="#install">Install</a> ·
   <a href="#privacy-and-security">Privacy</a> ·
@@ -210,11 +211,12 @@ What's new is in the [change list](CHANGELOG.md).
 
 ### From the Sticky Playground
 
-For a first install. Look for Blip under *Community Firmwares* on the
-[Sticky Playground](https://www.seeedstudio.com/sticky/playground/firmware/),
+For a first install. Open
+[Blip on the Sticky Playground](https://www.seeedstudio.com/sticky/playground/blip/),
 connect the Sticky with a USB data cable, and choose **Connect & flash**
-(desktop Chrome or Edge). New versions appear there after Seeed's review; if
-Blip isn't there yet, use esptool, below.
+(desktop Chrome or Edge). New versions appear there after Seeed's review, so
+the [latest release](https://github.com/Velidoran/pip-sticky/releases/latest)
+can be newer.
 
 **Already have a Blip or a Pip?** Update from the phone page instead. The
 Playground writes one whole image, which clears the saved Wi-Fi, the
